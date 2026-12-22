@@ -10,19 +10,17 @@ import {
     TextureHandler,
     GSplatHandler,
     BinaryHandler,
-    XrManager,
-    type GraphicsDevice,
-    type Keyboard,
-    type Mouse,
-    type TouchDevice
+    XrManager
 } from 'playcanvas';
+import type { GraphicsDevice, Keyboard, Mouse, TouchDevice } from 'playcanvas';
+import { SpzParser } from 'playcanvas/scripts/esm/parsers/spz-parser.mjs';
 
-interface AppConstructorOptions {
+type AppConstructorOptions = {
     graphicsDevice: GraphicsDevice;
     mouse: Mouse;
     touch: TouchDevice;
     keyboard: Keyboard;
-}
+};
 
 class App extends AppBase {
     constructor(canvas: HTMLCanvasElement, options: AppConstructorOptions) {
@@ -40,12 +38,7 @@ class App extends AppBase {
             ScriptComponentSystem
         ];
 
-        appOptions.resourceHandlers = [
-            ContainerHandler,
-            TextureHandler,
-            GSplatHandler,
-            BinaryHandler
-        ];
+        appOptions.resourceHandlers = [ContainerHandler, TextureHandler, GSplatHandler, BinaryHandler];
 
         appOptions.mouse = options.mouse;
         appOptions.touch = options.touch;
@@ -54,6 +47,10 @@ class App extends AppBase {
         appOptions.xr = XrManager;
 
         this.init(appOptions);
+
+        // spz files, and the spz chunks of lcc2 scenes. Version 3 files are gzip compressed;
+        // version 4 files need the ZSTD decoder module (src/zstd-decoder.ts)
+        this.loader.getHandler('gsplat').addParser(new SpzParser(this));
     }
 }
 

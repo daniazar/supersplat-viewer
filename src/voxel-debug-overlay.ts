@@ -1,6 +1,4 @@
 import {
-    type AppBase,
-    type Entity,
     BindGroupFormat,
     BindStorageBufferFormat,
     BindStorageTextureFormat,
@@ -9,8 +7,12 @@ import {
     BUFFERUSAGE_COPY_DST,
     Compute,
     CULLFACE_NONE,
+    GraphNode,
     Mat4,
+    Mesh,
+    MeshInstance,
     PIXELFORMAT_RGBA8,
+    PRIMITIVE_TRISTRIP,
     SEMANTIC_POSITION,
     Shader,
     SHADERLANGUAGE_WGSL,
@@ -25,6 +27,7 @@ import {
     UNIFORMTYPE_MAT4,
     UNIFORMTYPE_UINT
 } from 'playcanvas';
+import type { AppBase, Entity } from 'playcanvas';
 
 import type { VoxelCollision } from './collision';
 
@@ -43,12 +46,10 @@ const MAX_STEPS: u32 = 512u;
 // Target wireframe edge width in pixels
 const EDGE_PIXELS: f32 = 1.5;
 
-// Wireframe edge alpha (1.0 = pure black opaque edges, matching the mesh
-// overlay's wireframe pass).
+// Keep edges tinted so dense grids retain the solid/free-space distinction.
 const EDGE_ALPHA: f32 = 0.8;
 
-// Interior fill alpha (matching the mesh overlay's surface alpha).
-const FILL_ALPHA: f32 = 0.30;
+const FILL_ALPHA: f32 = 0.4;
 
 struct Uniforms {
     invVP: mat4x4<f32>,
@@ -157,10 +158,9 @@ fn edgeFactor(hitPos: vec3f, voxMin: vec3f, voxSize: f32, edgeWidth: f32) -> f32
     return 1.0 - smoothstep(0.0, edgeWidth, edgeDist);
 }
 
-// Shade a voxel hit, returning premultiplied RGBA. Uses the same face-axis
-// grayscale palette as the mesh collision overlay (0.85 / 0.55 / 0.30 by
-// dominant axis), with pure black at face edges to mimic that overlay's
-// wireframe pass.
+// Shade by the camera's occupancy: gray in free space, orange inside solid
+// voxels (where the ray-march is inverted to find the exit into free space).
+// Face-axis brightness and darker edges keep the grid shape readable.
 fn shadeVoxelHit(hitPos: vec3f, voxMin: vec3f, voxelRes: f32, ro: vec3f) -> vec4f {
     let dist = length(hitPos - ro);
     let pixelWorld = 2.0 * dist / (f32(uniforms.screenHeight) * uniforms.projScaleY);
@@ -180,15 +180,12 @@ fn shadeVoxelHit(hitPos: vec3f, voxMin: vec3f, voxelRes: f32, ro: vec3f) -> vec4
         faceAxis = 2u;
     }
 
-    var baseColor: vec3f;
-    if (faceAxis == 0u) { baseColor = vec3f(0.85); }
-    else if (faceAxis == 1u) { baseColor = vec3f(0.55); }
-    else { baseColor = vec3f(0.30); }
+    var brightness = 0.85;
+    if (faceAxis == 1u) { brightness = 0.65; }
+    else if (faceAxis == 2u) { brightness = 0.45; }
 
-    // Mix the surface base color toward black as the edge factor approaches 1
-    // and ramp alpha from FILL_ALPHA up to EDGE_ALPHA so face edges read as
-    // opaque black lines while the interior stays at the surface tint.
-    let color = mix(baseColor, vec3f(0.0), ef);
+    let tint = select(vec3f(1.0), vec3f(1.0, 0.35, 0.08), uniforms.inverted != 0u);
+    let color = tint * mix(brightness, 0.2, ef);
     let alpha = mix(FILL_ALPHA, EDGE_ALPHA, ef);
 
     return vec4f(color * alpha, alpha);
@@ -242,7 +239,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let invDir = 1.0 / rd;
     let gridHit = intersectAABB(ro, invDir, gridMin, gridMax);
 
-    if (gridHit.x > gridHit.y) {
+    if (max(gridHit.x, 0.0) > gridHit.y) {
         textureStore(outputTexture, vec2i(px, py), vec4f(0.0));
         return;
     }
@@ -453,6 +450,8 @@ class VoxelDebugOverlay {
 
     private overlayMaterial: ShaderMaterial;
 
+    private quad: MeshInstance;
+
     private nodesBuffer: StorageBuffer;
 
     private leafDataBuffer: StorageBuffer;
@@ -588,6 +587,21 @@ class VoxelDebugOverlay {
             attributes: { vertex_position: SEMANTIC_POSITION }
         };
         this.overlayMaterial.update();
+
+        // Fullscreen quad in the default draw layer, shown on frames update() composites.
+        // The node is outside the hierarchy, so its fixed transform is synced here once.
+        const mesh = new Mesh(device);
+        mesh.setPositions([-0.5, -0.5, 0, 0.5, -0.5, 0, -0.5, 0.5, 0, 0.5, 0.5, 0]);
+        mesh.update(PRIMITIVE_TRISTRIP);
+        const node = new GraphNode('VoxelOverlayComposite');
+        node.setLocalScale(2, -2, 1);
+        node.getWorldTransform();
+        this.quad = new MeshInstance(mesh, this.overlayMaterial, node);
+        this.quad.cull = false;
+        this.quad.castShadow = false;
+        this.quad.pick = false;
+        this.quad.visible = false;
+        app.scene.defaultDrawLayer.addMeshInstances([this.quad], true);
     }
 
     private createStorageTexture(width: number, height: number): Texture {
@@ -597,14 +611,15 @@ class VoxelDebugOverlay {
             height,
             format: PIXELFORMAT_RGBA8,
             mipmaps: false,
-            addressU: 3,    // ADDRESS_CLAMP_TO_EDGE
-            addressV: 3,    // ADDRESS_CLAMP_TO_EDGE
+            addressU: 3, // ADDRESS_CLAMP_TO_EDGE
+            addressV: 3, // ADDRESS_CLAMP_TO_EDGE
             storage: true
         });
     }
 
     update(): void {
-        if (!this.enabled) return;
+        this.quad.visible = false;
+        if (!this.enabled || this.collision.nodes.length === 0) return;
 
         const { app, camera, compute, collision } = this;
         const device = app.graphicsDevice;
@@ -634,10 +649,14 @@ class VoxelDebugOverlay {
         // to transform rays from PlayCanvas world space into the raw voxel space
         if (collision.flipXY) {
             const d = this.invVP.data;
-            d[0] = -d[0]; d[1] = -d[1];
-            d[4] = -d[4]; d[5] = -d[5];
-            d[8] = -d[8]; d[9] = -d[9];
-            d[12] = -d[12]; d[13] = -d[13];
+            d[0] = -d[0];
+            d[1] = -d[1];
+            d[4] = -d[4];
+            d[5] = -d[5];
+            d[8] = -d[8];
+            d[9] = -d[9];
+            d[12] = -d[12];
+            d[13] = -d[13];
         }
 
         // Set compute uniforms
@@ -657,7 +676,8 @@ class VoxelDebugOverlay {
         compute.setParameter('displayMode', this.mode === 'heatmap' ? 1 : 0);
 
         const camPos = camera.getPosition();
-        let wx = camPos.x, wy = camPos.y;
+        let wx = camPos.x,
+            wy = camPos.y;
         const wz = camPos.z;
         if (collision.flipXY) {
             wx = -wx;
@@ -680,10 +700,15 @@ class VoxelDebugOverlay {
         device.computeDispatch([compute], 'VoxelDebugOverlay');
 
         // Composite overlay on top of the scene
-        app.drawTexture(0, 0, 2, 2, null, this.overlayMaterial);
+        this.quad.visible = true;
     }
 
     destroy(): void {
+        this.app.scene.defaultDrawLayer.removeMeshInstances([this.quad], true);
+        this.quad.destroy();
+        this.compute.destroy();
+        this.compute.shader.destroy();
+        this.overlayMaterial.destroy();
         this.nodesBuffer?.destroy();
         this.leafDataBuffer?.destroy();
         this.storageTexture?.destroy();

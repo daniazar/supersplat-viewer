@@ -1,39 +1,27 @@
-import playcanvasConfig from '@playcanvas/eslint-config';
-import tsPlugin from '@typescript-eslint/eslint-plugin';
-import tsParser from '@typescript-eslint/parser';
-import globals from 'globals';
+import typescriptConfig from '@playcanvas/eslint-config/typescript';
 
 export default [
-    ...playcanvasConfig,
+    ...typescriptConfig,
     {
-        files: ['**/*.ts'],
-        languageOptions: {
-            parser: tsParser,
-            globals: {
-                ...globals.browser
-            }
-        },
-        plugins: {
-            '@typescript-eslint': tsPlugin
-        },
+        // preserve existing module initialization order
+        files: [
+            'src/cameras/anim-controller.ts',
+            'src/cameras/fly-controller.ts',
+            'src/cameras/walk-controller.ts',
+            'src/index.ts'
+        ],
         rules: {
-            'import/default': 'off',
-            'import/extensions': 'off',
-            'import/no-unresolved': 'off',
-            'jsdoc/require-param-type': 'off',
-            'jsdoc/require-returns-type': 'off',
-            'no-duplicate-imports': 'off'
+            'import-x/order': 'off'
         }
     },
     {
-        files: ['**/*.mjs'],
-        languageOptions: {
-            globals: {
-                ...globals.node
-            }
-        },
+        // These import build output — src/module imports the viewer files from public/, and
+        // the tests import the bundled package from dist/ — which .gitignore excludes, so the
+        // imports are absent on a clean checkout and the lint job does not build. The module
+        // sources are type-checked via the ambient `declare module '*.css'` in types.d.ts.
+        files: ['src/module/index.ts', 'src/module/render-html.ts', 'test/**/*.mjs'],
         rules: {
-            'import/no-unresolved': 'off'
+            'import-x/no-unresolved': 'off'
         }
     }
 ];

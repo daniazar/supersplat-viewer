@@ -1,6 +1,8 @@
 {
     "settings.performance-mode": "Mode performance",
     "settings.gaming-controls": "Commandes de jeu",
+    "settings.show-annotations": "Afficher les annotations",
+    "settings.show-collision": "Afficher les collisions",
     "settings.frame": "Cadrer",
     "settings.reset": "Réinitialiser",
 
@@ -11,20 +13,18 @@
     "tooltip.walk-mode": "Mode marche",
     "tooltip.reset-camera": "Réinitialiser la caméra",
     "tooltip.frame-scene": "Cadrer la scène",
-    "tooltip.show-collision": "Afficher les collisions",
     "tooltip.settings": "Paramètres",
-    "tooltip.help": "Aide",
+    "tooltip.help": "Infos",
+    "tooltip.controls": "Commandes",
     "tooltip.enter-ar": "Entrer en AR",
     "tooltip.enter-vr": "Entrer en VR",
     "tooltip.fullscreen": "Plein écran",
 
-    "help.tab.desktop": "Bureau",
-    "help.tab.touch": "Tactile",
-
     "help.section.orbit": "Mode orbital",
     "help.section.fly": "Mode vol",
     "help.section.walk": "Mode marche",
-    "help.section.modes": "Changement de mode",
+    "help.section.anim": "Animation",
+    "help.tab.global": "Général",
 
     "help.action.orbit": "Orbiter",
     "help.action.pan": "Panoramique",
@@ -47,15 +47,12 @@
     "help.action.toggle-gaming": "Basculer les commandes de jeu",
     "help.action.show-collision": "Afficher les collisions",
     "help.action.play-pause": "Lecture / Pause",
-    "help.action.toggle-help": "Basculer l'aide",
+    "help.action.toggle-controls": "Basculer les commandes",
+    "help.action.global-controls": "Commandes générales",
     "help.action.exit-cancel": "Quitter / Annuler",
+    "help.action.release-mouse": "Libérer la souris",
+    "help.action.exit-walk": "Quitter la marche",
 
-    "help.key.left-click": "Clic gauche",
-    "help.key.left-click-drag": "Clic gauche + glisser",
-    "help.key.right-click-drag": "Clic droit + glisser",
-    "help.key.mouse-wheel": "Molette",
-    "help.key.mouse": "Souris",
-    "help.key.double-click": "Double clic",
     "help.key.double-tap": "Double tape",
     "help.key.tap": "Tape",
     "help.key.touch-drag": "Toucher + glisser",
@@ -64,7 +61,6 @@
     "help.key.pinch": "Pincer",
     "help.key.pinch-two-finger": "Pincer / Glisser à deux doigts",
     "help.key.joystick": "Joystick",
-    "help.key.shift-ctrl": "Maj / Ctrl",
     "help.key.space": "Espace",
     "help.key.esc": "Échap",
 
@@ -72,8 +68,14 @@
     "xr-modal.message": "L'AR et la VR ne sont pas prises en charge par le moteur de rendu WebGPU. Cliquer sur OK rechargera le visualiseur avec WebGL.",
     "xr-modal.cancel": "Annuler",
     "xr-modal.ok": "OK",
-
-    "walk-hint.desktop": "Cliquez pour marcher. WASD pour vous déplacer librement.",
-    "walk-hint.touch-tap": "Tapez pour marcher. Glissez pour regarder autour.",
-    "walk-hint.touch-gaming": "Utilisez le joystick pour vous déplacer. Glissez pour regarder. Tapez pour sauter."
+    "vr-prompt.loading": "Chargement…",
+    "vr-prompt.enter": "Touchez pour entrer en RV",
+    "xr-menu.exit-vr": "Quitter la VR",
+    "xr-menu.exit-ar": "Quitter l'AR",
+    "xr-menu.ice-cream": "Mode glace",
+    "xr-menu.grid": "Grille au sol",
+    "xr-hint.place": "Pincez, pointez le sol ou une table, puis relâchez",
+    "xr-hint.place-controller": "Maintenez la gâchette, pointez le sol ou une table, puis relâchez",
+    "xr-hint.place-screen": "Touchez le sol ou une table pour placer, deux doigts pour redimensionner et pivoter",
+    "xr-hint.stalled": "Rien ne se passe ? Changez d'onglet puis revenez."
 }

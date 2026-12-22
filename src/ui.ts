@@ -1,216 +1,38 @@
-import { EventHandler } from 'playcanvas';
+import { version as engineVersion } from 'playcanvas';
+import type { EventHandler } from 'playcanvas';
 
 import { version as appVersion } from '../package.json';
-import { localize } from './localization';
-import type { Annotation } from './settings';
+
+import type { Picker } from './picker';
+import { QUALITY_LEVELS } from './quality';
 import { Tooltip } from './tooltip';
-import { Global } from './types';
+import type { Global, ViewerHandle } from './types';
+import { initAnnotationControls } from './ui/annotation-controls';
+import { Annotations } from './ui/annotations';
+import { initCameraControls } from './ui/camera-controls';
+import { initControlsHint, readControlsOpen, writeControlsOpen } from './ui/controls-hint';
+import { initFullscreenControls } from './ui/fullscreen-controls';
+import { initJoystick } from './ui/joystick';
+import { initPlayback } from './ui/playback';
+import { initVrPrompt } from './ui/vr-prompt';
+import { initXrControls } from './ui/xr-controls';
+import { initXrHint } from './ui/xr-hint';
+import { visionPro } from './xr';
 
-// Initialize the touch joystick for fly mode camera control
-const initJoystick = (
-    dom: Record<string, HTMLElement>,
-    events: EventHandler,
-    state: { cameraMode: string; inputMode: string; gamingControls: boolean }
-) => {
-    // Joystick dimensions (matches SCSS: base height=100, stick size=40)
-    const joystickHeight = 100;
-    const stickSize = 40;
-    const stickCenterY = (joystickHeight - stickSize) / 2; // 30px - top position when centered
-    const stickCenterX = (joystickHeight - stickSize) / 2; // 30px - left position when centered (for 2D mode)
-    const maxStickTravel = stickCenterY; // can travel 30px up or down from center
+// show the poster image over the hidden canvas, blurry at first and sharpening as loading
+// progresses, until the first frame renders
+const initPoster = (root: HTMLElement, image: HTMLImageElement, events: EventHandler) => {
+    const poster = root.querySelector<HTMLElement>('.sse-poster');
 
-    // Fixed joystick position (bottom-left corner with safe area)
-    const joystickFixedX = 70;
-    const joystickFixedY = () => window.innerHeight - 140;
-
-    // Joystick touch state
-    let joystickPointerId: number | null = null;
-    let joystickValueX = 0; // -1 to 1, negative = left, positive = right
-    let joystickValueY = 0; // -1 to 1, negative = forward, positive = backward
-
-    // Joystick mode: '1d' for vertical only, '2d' for full directional
-    let joystickMode: '1d' | '2d' = '2d';
-
-    // Double-tap detection for mode toggle
-    let lastTapTime = 0;
-
-    // Update joystick visibility based on camera mode and input mode
-    const updateJoystickVisibility = () => {
-        if ((state.cameraMode === 'fly' || state.cameraMode === 'walk') && state.inputMode === 'touch' && state.gamingControls) {
-            dom.joystickBase.classList.remove('hidden');
-            dom.joystickBase.classList.toggle('mode-2d', joystickMode === '2d');
-            dom.joystickBase.style.left = `${joystickFixedX}px`;
-            dom.joystickBase.style.top = `${joystickFixedY()}px`;
-            // Center the stick
-            dom.joystick.style.top = `${stickCenterY}px`;
-            if (joystickMode === '2d') {
-                dom.joystick.style.left = `${stickCenterX}px`;
-            } else {
-                dom.joystick.style.left = '8px'; // Reset to 1D centered position
-            }
-        } else {
-            dom.joystickBase.classList.add('hidden');
-        }
-    };
-
-    events.on('cameraMode:changed', updateJoystickVisibility);
-    events.on('inputMode:changed', updateJoystickVisibility);
-    events.on('gamingControls:changed', updateJoystickVisibility);
-    window.addEventListener('resize', updateJoystickVisibility);
-
-    // Handle joystick touch input directly on the joystick element
-    const updateJoystickStick = (clientX: number, clientY: number) => {
-        const baseY = joystickFixedY();
-        // Calculate Y offset from joystick center (positive = down/backward)
-        const offsetY = clientY - baseY;
-        // Clamp to max travel and normalize to -1 to 1
-        const clampedOffsetY = Math.max(-maxStickTravel, Math.min(maxStickTravel, offsetY));
-        joystickValueY = clampedOffsetY / maxStickTravel;
-
-        // Update stick visual Y position
-        dom.joystick.style.top = `${stickCenterY + clampedOffsetY}px`;
-
-        // Handle X axis in 2D mode
-        if (joystickMode === '2d') {
-            const baseX = joystickFixedX;
-            const offsetX = clientX - baseX;
-            const clampedOffsetX = Math.max(-maxStickTravel, Math.min(maxStickTravel, offsetX));
-            joystickValueX = clampedOffsetX / maxStickTravel;
-
-            // Update stick visual X position
-            dom.joystick.style.left = `${stickCenterX + clampedOffsetX}px`;
-        } else {
-            joystickValueX = 0;
-        }
-
-        // Fire input event for the input controller
-        events.fire('joystickInput', { x: joystickValueX, y: joystickValueY });
-    };
-
-    dom.joystickBase.addEventListener('pointerdown', (event: PointerEvent) => {
-        // Double-tap detection for mode toggle
-        const now = Date.now();
-        if (now - lastTapTime < 300) {
-            joystickMode = joystickMode === '1d' ? '2d' : '1d';
-            updateJoystickVisibility();
-            lastTapTime = 0;
-        } else {
-            lastTapTime = now;
-        }
-
-        if (joystickPointerId !== null) return; // Already tracking a touch
-
-        joystickPointerId = event.pointerId;
-        dom.joystickBase.setPointerCapture(event.pointerId);
-
-        updateJoystickStick(event.clientX, event.clientY);
-        event.preventDefault();
-        event.stopPropagation();
-    });
-
-    dom.joystickBase.addEventListener('pointermove', (event: PointerEvent) => {
-        if (event.pointerId !== joystickPointerId) return;
-
-        updateJoystickStick(event.clientX, event.clientY);
-        event.preventDefault();
-    });
-
-    const endJoystickTouch = (event: PointerEvent) => {
-        if (event.pointerId !== joystickPointerId) return;
-
-        joystickPointerId = null;
-        joystickValueX = 0;
-        joystickValueY = 0;
-
-        // Reset stick to center
-        dom.joystick.style.top = `${stickCenterY}px`;
-        if (joystickMode === '2d') {
-            dom.joystick.style.left = `${stickCenterX}px`;
-        }
-
-        // Fire input event with zero values
-        events.fire('joystickInput', { x: 0, y: 0 });
-
-        dom.joystickBase.releasePointerCapture(event.pointerId);
-    };
-
-    dom.joystickBase.addEventListener('pointerup', endJoystickTouch);
-    dom.joystickBase.addEventListener('pointercancel', endJoystickTouch);
-};
-
-// Initialize the annotation navigator for stepping between annotations
-const initAnnotationNav = (
-    dom: Record<string, HTMLElement>,
-    events: EventHandler,
-    state: { loaded: boolean; inputMode: string; controlsHidden: boolean },
-    annotations: Annotation[]
-) => {
-    // Only show navigator when there are at least 2 annotations
-    if (annotations.length < 2) return;
-
-    let currentIndex = 0;
-
-    const updateDisplay = () => {
-        dom.annotationNavTitle.textContent = annotations[currentIndex].title || '';
-    };
-
-    const updateMode = () => {
-        if (!state.loaded) return;
-        dom.annotationNav.classList.remove('desktop', 'touch', 'hidden');
-        dom.annotationNav.classList.add(state.inputMode);
-    };
-
-    const updateFade = () => {
-        if (!state.loaded) return;
-        dom.annotationNav.classList.toggle('faded-in', !state.controlsHidden);
-        dom.annotationNav.classList.toggle('faded-out', state.controlsHidden);
-    };
-
-    const goTo = (index: number) => {
-        currentIndex = index;
-        updateDisplay();
-        events.fire('annotation.navigate', annotations[currentIndex]);
-    };
-
-    // Prev / Next
-    dom.annotationPrev.addEventListener('click', (e) => {
-        e.stopPropagation();
-        goTo((currentIndex - 1 + annotations.length) % annotations.length);
-    });
-
-    dom.annotationNext.addEventListener('click', (e) => {
-        e.stopPropagation();
-        goTo((currentIndex + 1) % annotations.length);
-    });
-
-    // Sync when an annotation is activated externally (e.g. hotspot click)
-    events.on('annotation.activate', (annotation: Annotation) => {
-        const idx = annotations.indexOf(annotation);
-        if (idx !== -1) {
-            currentIndex = idx;
-            updateDisplay();
-        }
-    });
-
-    // React to state changes
-    events.on('loaded:changed', () => {
-        updateMode();
-        updateFade();
-    });
-    events.on('inputMode:changed', updateMode);
-    events.on('controlsHidden:changed', updateFade);
-
-    // Initial state
-    updateDisplay();
-};
-
-// update the poster image to start blurry and then resolve to sharp during loading
-const initPoster = (events: EventHandler) => {
-    const poster = document.getElementById('poster');
+    poster.style.setProperty('--poster-url', `url(${image.src})`);
+    poster.style.display = 'block';
+    poster.style.filter = 'blur(40px)';
+    // the canvas inherits this from the root
+    root.style.setProperty('--canvas-opacity', '0');
 
     events.on('loaded:changed', () => {
         poster.style.display = 'none';
-        document.documentElement.style.setProperty('--canvas-opacity', '1');
+        root.style.setProperty('--canvas-opacity', '1');
     });
 
     const blur = (progress: number) => {
@@ -220,61 +42,118 @@ const initPoster = (events: EventHandler) => {
     events.on('progress:changed', blur);
 };
 
-const initUI = (global: Global) => {
-    const { config, events, state } = global;
+// the gpu the renderer runs on, as the browser names it: the WebGPU adapter's description,
+// or WebGL's unmasked renderer string. Empty where the browser withholds it
+const getGpuName = (device: unknown) => {
+    const { gpuAdapter, unmaskedRenderer } = device as {
+        gpuAdapter?: { info?: { description: string; vendor: string; architecture: string; device: string } };
+        unmaskedRenderer?: string;
+    };
+    const info = gpuAdapter?.info;
+    if (info) {
+        return info.description || [info.vendor, info.architecture, info.device].filter(Boolean).join(' / ');
+    }
+    return unmaskedRenderer ?? '';
+};
+
+// Returns a function that removes the listeners added outside the ui subtree (window,
+// document, screen) and cancels pending timers. Listeners on the subtree's own elements are
+// released with the elements.
+// `getPicker` returns the viewer's picker once the scene has loaded, for the annotation
+// occlusion test; `getCameraProgress` how far the camera's current move has eased, 1 when there
+// is none, for the annotation tooltip's timing
+const initUI = (
+    global: Global,
+    viewer: ViewerHandle,
+    getPicker: () => Picker | undefined,
+    getCameraProgress: () => number
+) => {
+    const { root, localize } = global;
+    const { events, state } = viewer;
+    const disposers: (() => void)[] = [];
+    const on = (name: string, callback: Parameters<EventHandler['on']>[1]) => {
+        const subscription = events.on(name, callback);
+        disposers.push(() => subscription.off());
+    };
 
     // Acquire Elements
-    const docRoot = document.documentElement;
     const dom = [
         'ui',
+        'sceneLayer',
         'controlsWrap',
-        'arMode', 'vrMode',
-        'enterFullscreen', 'exitFullscreen',
-        'info', 'infoPanel', 'desktopTab', 'touchTab', 'desktopInfoPanel', 'touchInfoPanel',
-        'timelineContainer', 'handle', 'time',
+        'annotationNav',
+        'arMode',
+        'vrMode',
+        'enterFullscreen',
+        'exitFullscreen',
+        'info',
+        'infoPanel',
+        'infoClose',
+        'rendererName',
+        'gpuName',
+        'engineVersionLabel',
         'buttonContainer',
-        'play', 'pause',
-        'settings', 'settingsPanel',
-        'orbitCamera', 'flyCamera', 'fpsCamera',
-        'performanceModeRow', 'performanceModeCheck', 'performanceModeOption',
-        'gamingControlsDivider', 'gamingControlsRow', 'gamingControlsCheck', 'gamingControlsOption',
-        'desktopFlyClickToFly', 'desktopFlyGamingControls', 'desktopClickToWalk', 'desktopGamingControls',
-        'touchFlyClickToWalk', 'touchFlyGamingControls',
-        'touchClickToWalk', 'touchGamingControls',
-        'walkHint',
-        'reset', 'frame',
-        'loadingText', 'loadingBar',
-        'joystickBase', 'joystick',
-        'showCollision', 'desktopShowCollisionHelp',
+        'play',
+        'pause',
+        'settings',
+        'settingsPanel',
+        'orbitCamera',
+        'flyCamera',
+        'fpsCamera',
+        'qualityValue',
+        'qualityTrack',
+        'qualityRail',
+        'qualityThumb',
+        'performanceModeRow',
+        'performanceModeCheck',
+        'gamingControlsRow',
+        'gamingControlsCheck',
+        'gamingControlsOption',
+        'controlsButton',
+        'controlsHint',
+        'controlsHintClose',
+        'reset',
+        'frame',
+        'loadingWrap',
+        'loadingText',
+        'loadingBar',
+        'showCollisionRow',
+        'showCollisionCheck',
         'tooltip',
-        'annotationNav', 'annotationPrev', 'annotationNext', 'annotationInfo', 'annotationNavTitle',
-        'viewerBranding', 'viewerTitle', 'appVersionLabel',
-        'xrModal', 'xrModalOk', 'xrModalCancel'
-    ].reduce((acc: Record<string, HTMLElement>, id) => {
-        acc[id] = document.getElementById(id);
+        'appVersionLabel'
+    ].reduce((acc: Record<string, HTMLElement>, name) => {
+        acc[name] = root.querySelector<HTMLElement>(`.sse-${name}`);
         return acc;
     }, {});
 
-    // populate the info-panel title with the app version
+    // populate the info panel: versions, the renderer and the gpu it runs on
     dom.appVersionLabel.textContent = appVersion;
+    dom.engineVersionLabel.textContent = engineVersion;
+    dom.rendererName.textContent = global.renderer === 'webgpu' ? 'WebGPU' : 'WebGL 2';
+    dom.gpuName.textContent = getGpuName(global.app.graphicsDevice);
 
-    // Remove focus from buttons after click so keyboard input isn't captured by the UI
+    // Remove focus from buttons after click so keyboard input isn't captured by the UI. Only
+    // focus inside the viewer: a host's onInfo may have just moved it to its own panel
     dom.ui.addEventListener('click', () => {
-        (document.activeElement as HTMLElement)?.blur();
+        const active = document.activeElement as HTMLElement | null;
+        if (active && root.contains(active)) active.blur();
     });
 
     // Forward wheel events from UI overlays to the canvas so the camera zooms
-    // instead of the page scrolling (e.g. annotation nav, tooltips, hotspots).
+    // instead of the page scrolling (e.g. annotation nav, tooltips), and from the
+    // scene layer beside the ui (the annotation hotspots), which the ui does not contain.
     // The non-standard wheelDelta{X,Y} properties aren't part of WheelEventInit,
     // so they get dropped by `new WheelEvent(type, init)`. We re-attach them so
     // the trackpad-vs-mouse classifier in input-controller.ts behaves the same
     // whether the event originated on the canvas or was forwarded from the UI.
     const canvas = global.app.graphicsDevice.canvas as HTMLCanvasElement;
-    dom.ui.addEventListener('wheel', (event: WheelEvent) => {
+    const forwardWheel = (event: WheelEvent) => {
         event.preventDefault();
         const forwarded = new WheelEvent(event.type, event);
         const src = event as WheelEvent & {
-            wheelDelta?: number, wheelDeltaX?: number, wheelDeltaY?: number
+            wheelDelta?: number;
+            wheelDeltaX?: number;
+            wheelDeltaY?: number;
         };
         for (const key of ['wheelDelta', 'wheelDeltaX', 'wheelDeltaY'] as const) {
             if (typeof src[key] === 'number') {
@@ -282,81 +161,80 @@ const initUI = (global: Global) => {
             }
         }
         canvas.dispatchEvent(forwarded);
-    }, { passive: false });
-
-    // Handle loading progress updates
-    events.on('progress:changed', (progress) => {
-        dom.loadingText.textContent = `${progress}%`;
-        if (progress < 100) {
-            dom.loadingBar.style.backgroundImage = `linear-gradient(90deg, #F60 0%, #F60 ${progress}%, white ${progress}%, white 100%)`;
-        } else {
-            dom.loadingBar.style.backgroundImage = 'linear-gradient(90deg, #F60 0%, #F60 100%)';
-        }
-    });
-
-    // Hide loading bar once loaded
-    events.on('loaded:changed', () => {
-        document.getElementById('loadingWrap').classList.add('hidden');
-    });
-
-    // Fullscreen support
-    const hasFullscreenAPI = docRoot.requestFullscreen && document.exitFullscreen;
-
-    const requestFullscreen = () => {
-        if (hasFullscreenAPI) {
-            docRoot.requestFullscreen();
-        } else {
-            window.parent.postMessage('requestFullscreen', '*');
-            state.isFullscreen = true;
-        }
     };
-
-    const exitFullscreen = () => {
-        if (hasFullscreenAPI) {
-            if (document.fullscreenElement) {
-                document.exitFullscreen().catch(() => {});
-            }
-        } else {
-            window.parent.postMessage('exitFullscreen', '*');
-            state.isFullscreen = false;
-        }
-    };
-
-    if (hasFullscreenAPI) {
-        document.addEventListener('fullscreenchange', () => {
-            state.isFullscreen = !!document.fullscreenElement;
-        });
+    // both are the canvas's siblings, so a forwarded event cannot bubble back into either
+    for (const layer of [dom.ui, dom.sceneLayer]) {
+        layer.addEventListener('wheel', forwardWheel, { passive: false });
     }
 
-    dom.enterFullscreen.addEventListener('click', requestFullscreen);
-    dom.exitFullscreen.addEventListener('click', exitFullscreen);
-
-    // toggle fullscreen when user switches between landscape portrait
-    // orientation
-    screen?.orientation?.addEventListener('change', (event) => {
-        if (['landscape-primary', 'landscape-secondary'].includes(screen.orientation.type)) {
-            requestFullscreen();
+    // Handle loading progress updates
+    const updateLoadingProgress = (progress: number) => {
+        dom.loadingText.textContent = `${progress}%`;
+        if (progress < 100) {
+            dom.loadingBar.style.backgroundImage = `linear-gradient(90deg, var(--sse-accent) 0%, var(--sse-accent) ${progress}%, var(--sse-loading-track) ${progress}%, var(--sse-loading-track) 100%)`;
         } else {
-            exitFullscreen();
+            dom.loadingBar.style.backgroundImage =
+                'linear-gradient(90deg, var(--sse-accent) 0%, var(--sse-accent) 100%)';
         }
+    };
+    on('progress:changed', updateLoadingProgress);
+    updateLoadingProgress(state.progress);
+
+    // Hide loading bar once loaded
+    on('loaded:changed', () => {
+        dom.loadingWrap.classList.add('sse-hidden');
     });
 
-    // update UI when fullscreen state changes
-    events.on('isFullscreen:changed', (value) => {
-        dom.enterFullscreen.classList[value ? 'add' : 'remove']('hidden');
-        dom.exitFullscreen.classList[value ? 'remove' : 'add']('hidden');
+    // The Quality slider: a stop per position, the ones the device cannot hold disabled. A press
+    // or drag on the track moves the thumb to the nearest available stop
+    const qualityStops = Array.from(dom.qualityRail.querySelectorAll<HTMLElement>('.sse-qualityStop'));
+    const stopLeft = (index: number) => `${(index / (QUALITY_LEVELS.length - 1)) * 100}%`;
+    qualityStops.forEach((stop, i) => {
+        stop.style.left = stopLeft(i);
     });
 
-    // Performance mode toggle
+    const pickQuality = (event: PointerEvent) => {
+        const rail = dom.qualityRail.getBoundingClientRect();
+        const t = rail.width > 0 ? Math.min(1, Math.max(0, (event.clientX - rail.left) / rail.width)) : 0;
+        const at = t * (QUALITY_LEVELS.length - 1);
+        // the nearest available stop to the pointer
+        const nearest = state.qualityAvailable
+            .map((level) => ({ level, distance: Math.abs(QUALITY_LEVELS.indexOf(level) - at) }))
+            .sort((a, b) => a.distance - b.distance)[0];
+        if (nearest && nearest.level !== state.quality) state.quality = nearest.level;
+    };
+    dom.qualityTrack.addEventListener('pointerdown', (event: PointerEvent) => {
+        if (event.button !== 0) return;
+        dom.qualityTrack.setPointerCapture(event.pointerId);
+        pickQuality(event);
+    });
+    dom.qualityTrack.addEventListener('pointermove', (event: PointerEvent) => {
+        if (dom.qualityTrack.hasPointerCapture(event.pointerId)) pickQuality(event);
+    });
+
+    const updateQuality = () => {
+        dom.qualityThumb.style.left = stopLeft(QUALITY_LEVELS.indexOf(state.quality));
+        const budget = global.quality.levels().find((entry) => entry.level === state.quality)?.budget;
+        dom.qualityValue.textContent = `${localize(`settings.quality-${state.quality}`)}${budget == null ? '' : ` · ${budget}M`}`;
+        qualityStops.forEach((stop, i) => {
+            stop.classList.toggle('sse-disabled', !state.qualityAvailable.includes(QUALITY_LEVELS[i]));
+        });
+    };
+    on('quality:changed', updateQuality);
+    on('qualityAvailable:changed', updateQuality);
+    updateQuality();
+
+    // Performance Mode, the stochastic renderer's toggle, where it can switch the renderer: the
+    // device offers it and the stochastic flag does not force the renderer
+    dom.performanceModeRow.classList.toggle('sse-hidden', !global.quality.switchable);
     dom.performanceModeRow.addEventListener('click', () => {
         state.performanceMode = !state.performanceMode;
     });
 
     const updatePerformanceMode = () => {
-        dom.performanceModeCheck.classList.toggle('active', state.performanceMode);
-        localStorage.setItem('performanceMode', String(state.performanceMode));
+        dom.performanceModeCheck.classList.toggle('sse-active', state.performanceMode);
     };
-    events.on('performanceMode:changed', updatePerformanceMode);
+    on('performanceMode:changed', updatePerformanceMode);
     updatePerformanceMode();
 
     // Gaming mode toggle (settings row visible on mobile only)
@@ -366,368 +244,313 @@ const initUI = (global: Global) => {
 
     const updateGamingSettingsVisibility = () => {
         const isDesktop = state.inputMode === 'desktop';
-        dom.gamingControlsDivider.classList.toggle('hidden', isDesktop);
-        dom.gamingControlsRow.classList.toggle('hidden', isDesktop);
+        dom.gamingControlsRow.classList.toggle('sse-hidden', isDesktop);
     };
-    events.on('inputMode:changed', updateGamingSettingsVisibility);
+    on('inputMode:changed', updateGamingSettingsVisibility);
     updateGamingSettingsVisibility();
 
     const updateGamingControls = () => {
-        dom.gamingControlsCheck.classList.toggle('active', state.gamingControls);
-        dom.desktopFlyClickToFly.classList.toggle('hidden', state.gamingControls);
-        dom.desktopFlyGamingControls.classList.toggle('hidden', !state.gamingControls);
-        dom.desktopClickToWalk.classList.toggle('hidden', state.gamingControls);
-        dom.desktopGamingControls.classList.toggle('hidden', !state.gamingControls);
-        dom.touchFlyClickToWalk.classList.toggle('hidden', state.gamingControls);
-        dom.touchFlyGamingControls.classList.toggle('hidden', !state.gamingControls);
-        dom.touchClickToWalk.classList.toggle('hidden', state.gamingControls);
-        dom.touchGamingControls.classList.toggle('hidden', !state.gamingControls);
-        localStorage.setItem('gamingControls', String(state.gamingControls));
+        dom.gamingControlsCheck.classList.toggle('sse-active', state.gamingControls);
     };
 
-    events.on('gamingControls:changed', updateGamingControls);
-    events.on('inputMode:changed', updateGamingControls);
+    on('gamingControls:changed', updateGamingControls);
     updateGamingControls();
 
-    // AR/VR
-    const arChanged = () => dom.arMode.classList[state.hasAR ? 'remove' : 'add']('hidden');
-    const vrChanged = () => dom.vrMode.classList[state.hasVR ? 'remove' : 'add']('hidden');
+    // The settings, controls and info buttons are toggles: each shows active while its panel is
+    // open. Every open and close goes through these so the two cannot disagree. A host's onInfo
+    // replaces the info panel, so then the info button is a plain button; onInfo false removes it.
+    const isVisible = (panel: HTMLElement) => !panel.classList.contains('sse-hidden');
 
-    // XR sessions require a WebGL device. Under WebGPU, prompt the user to reload
-    // the viewer with the WebGL renderer before starting AR/VR. Use replace() so
-    // the renderer-switch reload doesn't add a back-button entry — important
-    // because the viewer often runs inside an iframe (e.g. superspl.at /scene).
-    const reloadWithWebgl = () => {
-        const reloadUrl = new URL(location.href);
-        reloadUrl.searchParams.set('webgl', '');
-        location.replace(reloadUrl.toString());
+    // The controls panel and the settings panel share the space above the toolbar, and the last
+    // one opened takes it: opening either closes the other, and closing it leaves the space empty.
+    // The controls panel's open state persists as the user's own choice, from its button, its close
+    // button and H, and it shows once the scene has loaded. Settings closing it is not such a
+    // choice, so that is not persisted, and after a reload the panel shows again as before.
+    let controlsOpen = readControlsOpen();
+
+    const applyControls = () => {
+        const visible = controlsOpen && state.loaded;
+        dom.controlsHint.classList.toggle('sse-hidden', !visible);
+        dom.controlsButton.classList.toggle('sse-active', visible);
     };
 
-    const showXrModal = () => dom.xrModal.classList.remove('hidden');
-    const hideXrModal = () => dom.xrModal.classList.add('hidden');
+    const showSettings = (visible: boolean) => {
+        dom.settingsPanel.classList.toggle('sse-hidden', !visible);
+        dom.settings.classList.toggle('sse-active', visible);
+        if (visible) controlsOpen = false;
+        applyControls();
+    };
 
-    dom.xrModalOk.addEventListener('click', reloadWithWebgl);
-    dom.xrModalCancel.addEventListener('click', hideXrModal);
-    dom.xrModal.addEventListener('pointerdown', hideXrModal);
+    // the panel fills itself: the current camera mode's controls, or the global keyboard shortcuts
+    const controlsHint = initControlsHint(viewer, root, localize);
+    disposers.push(controlsHint.destroy);
 
-    const handleXrClick = (type: 'AR' | 'VR') => {
-        if (global.renderer !== 'webgl') {
-            showXrModal();
+    // the toolbar button toggles what it shows, so opening the panel from under settings
+    // closes settings rather than leaving the panel open and unseen. It opens on the camera page
+    // unless Shift+H asked for the global page
+    const showControls = (open: boolean, page: 'camera' | 'global' = 'camera') => {
+        controlsOpen = open;
+        writeControlsOpen(open);
+        if (open) {
+            controlsHint.setPage(page);
+            showSettings(false);
+        }
+        applyControls();
+    };
+
+    on('loaded:changed', applyControls);
+    applyControls();
+
+    // clicks rather than input events, so they restart the fade timer themselves
+    const toggleControls = () => showControls(!isVisible(dom.controlsHint));
+
+    // Shift+H: the global page, opening the panel on it when closed, and back again when open
+    const toggleGlobal = () => {
+        if (!isVisible(dom.controlsHint)) {
+            showControls(true, 'global');
         } else {
-            events.fire(type === 'AR' ? 'startAR' : 'startVR');
+            controlsHint.setPage(controlsHint.page() === 'global' ? 'camera' : 'global');
         }
     };
 
-    dom.arMode.addEventListener('click', () => handleXrClick('AR'));
-    dom.vrMode.addEventListener('click', () => handleXrClick('VR'));
+    dom.controlsButton.addEventListener('click', () => {
+        toggleControls();
+        showUI();
+    });
+    dom.controlsHintClose.addEventListener('click', () => {
+        showControls(false);
+        showUI();
+    });
 
-    events.on('hasAR:changed', arChanged);
-    events.on('hasVR:changed', vrChanged);
+    const showInfo = (visible: boolean) => {
+        dom.infoPanel.classList.toggle('sse-hidden', !visible);
+        dom.info.classList.toggle('sse-active', visible);
+    };
 
-    arChanged();
-    vrChanged();
-
-    // Info panel
-    const updateInfoTab = (tab: 'desktop' | 'touch') => {
-        if (tab === 'desktop') {
-            dom.desktopTab.classList.add('active');
-            dom.touchTab.classList.remove('active');
-            dom.desktopInfoPanel.classList.remove('hidden');
-            dom.touchInfoPanel.classList.add('hidden');
+    // these close a panel without an input event, so they restart the fade timer themselves
+    const { onInfo } = global.config;
+    dom.info.classList.toggle('sse-hidden', onInfo === false);
+    dom.info.addEventListener('click', () => {
+        if (onInfo) {
+            onInfo();
         } else {
-            dom.desktopTab.classList.remove('active');
-            dom.touchTab.classList.add('active');
-            dom.desktopInfoPanel.classList.add('hidden');
-            dom.touchInfoPanel.classList.remove('hidden');
+            showInfo(!isVisible(dom.infoPanel));
         }
-    };
-
-    dom.desktopTab.addEventListener('click', () => {
-        updateInfoTab('desktop');
+        showUI();
     });
 
-    dom.touchTab.addEventListener('click', () => {
-        updateInfoTab('touch');
-    });
-
-    const toggleHelp = () => {
-        updateInfoTab(state.inputMode);
-        dom.infoPanel.classList.toggle('hidden');
-    };
-
-    dom.info.addEventListener('click', toggleHelp);
-
+    // the panel covers the viewer, so this is also how a second click on the button closes it
     dom.infoPanel.addEventListener('pointerdown', () => {
-        dom.infoPanel.classList.add('hidden');
+        showInfo(false);
+        showUI();
     });
 
-    events.on('inputEvent', (event) => {
+    dom.infoClose.addEventListener('click', () => {
+        showInfo(false);
+        showUI();
+    });
+
+    on('inputEvent', (event) => {
         if (event === 'toggleHelp') {
-            toggleHelp();
+            toggleGlobal();
+        } else if (event === 'toggleControls') {
+            toggleControls();
         } else if (event === 'cancel') {
             // close info panel on cancel
-            dom.infoPanel.classList.add('hidden');
-            dom.settingsPanel.classList.add('hidden');
-
-            // close fullscreen on cancel
-            if (state.isFullscreen) {
-                exitFullscreen();
-            }
+            showInfo(false);
+            showSettings(false);
         } else if (event === 'interrupt') {
-            dom.settingsPanel.classList.add('hidden');
+            showSettings(false);
         }
     });
 
-    // fade ui controls after 5 seconds of inactivity
-    events.on('controlsHidden:changed', (value) => {
-        dom.controlsWrap.classList.toggle('faded-out', value);
-        dom.controlsWrap.classList.toggle('faded-in', !value);
+    // after 3 seconds of inactivity the controls dim, then hide 2.5 seconds later
+    on('controlsHidden:changed', (value) => {
+        dom.controlsWrap.classList.toggle('sse-faded-out', value);
+        dom.controlsWrap.classList.toggle('sse-faded-in', !value);
     });
 
     // show the ui and start a timer to hide it again
     let uiTimeout: ReturnType<typeof setTimeout> | null = null;
-    let annotationVisible = false;
 
-    const isPointerCapturedMode = () => (
+    // the controls dim for a moment before hiding, both when idle and when the mouse is
+    // captured, so they are seen to be going rather than vanishing at once
+    let dimTimeout: ReturnType<typeof setTimeout> | null = null;
+
+    // the pointer is over the controls: hold them up, and restart the timer on leaving
+    let hovering = false;
+
+    disposers.push(() => {
+        if (uiTimeout) {
+            clearTimeout(uiTimeout);
+            uiTimeout = null;
+        }
+        if (dimTimeout) {
+            clearTimeout(dimTimeout);
+            dimTimeout = null;
+        }
+    });
+
+    const isPointerCapturedMode = () =>
         state.inputMode === 'desktop' &&
         state.gamingControls &&
-        (state.cameraMode === 'walk' || state.cameraMode === 'fly')
-    );
+        (state.cameraMode === 'walk' || state.cameraMode === 'fly');
+
+    const setDimmed = (dimmed: boolean) => {
+        dom.controlsWrap.classList.toggle('sse-dimmed', dimmed);
+        dom.annotationNav.classList.toggle('sse-dimmed', dimmed);
+    };
+
+    const clearDim = () => {
+        if (dimTimeout) {
+            clearTimeout(dimTimeout);
+            dimTimeout = null;
+        }
+        setDimmed(false);
+    };
 
     const hideUI = () => {
         if (uiTimeout) {
             clearTimeout(uiTimeout);
             uiTimeout = null;
         }
-        dom.infoPanel.classList.add('hidden');
-        dom.settingsPanel.classList.add('hidden');
-        dom.walkHint.classList.add('hidden');
+        clearDim();
+        hovering = false;
+        showInfo(false);
+        showSettings(false);
         state.controlsHidden = true;
+    };
+
+    // controlsHidden stays false while dimmed, so a host reading it sees dimmed controls as
+    // shown; it turns true only once they are gone
+    const dimThenHide = () => {
+        clearDim();
+        setDimmed(true);
+        dimTimeout = setTimeout(hideUI, 2500);
+    };
+
+    // entering capture: the controls stay, dimmed, then hide
+    const dimUI = () => {
+        if (uiTimeout) {
+            clearTimeout(uiTimeout);
+            uiTimeout = null;
+        }
+        showInfo(false);
+        showSettings(false);
+        state.controlsHidden = false;
+        dimThenHide();
     };
 
     const showUI = () => {
         if (isPointerCapturedMode()) {
-            hideUI();
+            // input while captured (mouse look fires it constantly) does not bring the controls
+            // back or cut the dim short; it only closes a panel a shortcut may have opened
+            if (dimTimeout) {
+                showInfo(false);
+                showSettings(false);
+            } else {
+                hideUI();
+            }
             return;
         }
         if (uiTimeout) {
             clearTimeout(uiTimeout);
         }
+        clearDim();
         state.controlsHidden = false;
         uiTimeout = setTimeout(() => {
             uiTimeout = null;
-            if (!annotationVisible) {
-                state.controlsHidden = true;
+            // the controls stay while a panel is open or the pointer is over them; closing the
+            // panel or leaving restarts this timer
+            if (hovering || isVisible(dom.settingsPanel) || isVisible(dom.infoPanel) || isVisible(dom.controlsHint)) {
+                return;
             }
-        }, 4000);
+            if (state.selectedAnnotation === null || !state.showAnnotations) {
+                dimThenHide();
+            }
+        }, 3000);
     };
+
+    // entering also restores dimmed controls to full
+    dom.controlsWrap.addEventListener('pointerenter', () => {
+        hovering = true;
+        showUI();
+    });
+    dom.controlsWrap.addEventListener('pointerleave', () => {
+        hovering = false;
+        showUI();
+    });
 
     // Show controls once loaded
-    events.on('loaded:changed', () => {
-        dom.controlsWrap.classList.remove('hidden');
+    on('loaded:changed', () => {
+        dom.controlsWrap.classList.remove('sse-hidden');
         showUI();
     });
 
-    events.on('inputEvent', showUI);
+    on('inputEvent', showUI);
 
+    // dim on entering capture, show on leaving it; any other mode change just shows the controls
+    let wasCaptured = false;
     const updateCapturedUI = () => {
-        if (isPointerCapturedMode()) {
-            hideUI();
-        } else {
+        const captured = isPointerCapturedMode();
+        if (captured && !wasCaptured) {
+            dimUI();
+        } else if (!captured) {
+            clearDim();
             showUI();
         }
+        wasCaptured = captured;
     };
 
-    events.on('cameraMode:changed', updateCapturedUI);
-    events.on('inputMode:changed', updateCapturedUI);
-    events.on('gamingControls:changed', updateCapturedUI);
+    on('cameraMode:changed', updateCapturedUI);
+    on('inputMode:changed', updateCapturedUI);
+    on('gamingControls:changed', updateCapturedUI);
 
-    // keep UI visible while an annotation tooltip is shown
-    events.on('annotation.activate', () => {
-        annotationVisible = true;
-        showUI();
+    // Keep controls visible while the selected annotation's panel is shown.
+    on('selectedAnnotation:changed', showUI);
+
+    disposers.push(initPlayback(viewer, root, showUI));
+    disposers.push(initCameraControls(viewer, root));
+    disposers.push(initFullscreenControls(viewer, root));
+    disposers.push(initXrControls(viewer, root));
+    if (visionPro) {
+        disposers.push(initXrHint(viewer, root));
+    }
+    if (global.config.vr) {
+        disposers.push(initVrPrompt(viewer, root, localize));
+    }
+
+    // Collision overlay: a settings row, shown only when the scene ships an overlay (the
+    // controls panel's global page follows it too)
+    on('hasCollisionOverlay:changed', (value: boolean) => {
+        dom.showCollisionRow.classList.toggle('sse-hidden', !value);
     });
 
-    events.on('annotation.deactivate', () => {
-        annotationVisible = false;
-        showUI();
-    });
-
-    // Animation controls
-    events.on('hasAnimation:changed', (value, prev) => {
-        // Start and Stop animation
-        dom.play.addEventListener('click', () => {
-            state.cameraMode = 'anim';
-            state.animationPaused = false;
-        });
-
-        dom.pause.addEventListener('click', () => {
-            state.cameraMode = 'anim';
-            state.animationPaused = true;
-        });
-
-        const updatePlayPause = () => {
-            if (state.cameraMode !== 'anim' || state.animationPaused) {
-                dom.play.classList.remove('hidden');
-                dom.pause.classList.add('hidden');
-            } else {
-                dom.play.classList.add('hidden');
-                dom.pause.classList.remove('hidden');
-            }
-
-            if (state.cameraMode === 'anim') {
-                dom.timelineContainer.classList.remove('hidden');
-            } else {
-                dom.timelineContainer.classList.add('hidden');
-            }
-        };
-
-        // Update UI on animation changes
-        events.on('cameraMode:changed', updatePlayPause);
-        events.on('animationPaused:changed', updatePlayPause);
-
-        const updateSlider = () => {
-            dom.handle.style.left = `${state.animationTime / state.animationDuration * 100}%`;
-            dom.time.style.left = `${state.animationTime / state.animationDuration * 100}%`;
-            dom.time.innerText = `${state.animationTime.toFixed(1)}s`;
-        };
-
-        events.on('animationTime:changed', updateSlider);
-        events.on('animationLength:changed', updateSlider);
-
-        const handleScrub = (event: PointerEvent) => {
-            const rect = dom.timelineContainer.getBoundingClientRect();
-            const t = Math.max(0, Math.min(rect.width - 1, event.clientX - rect.left)) / rect.width;
-            events.fire('scrubAnim', state.animationDuration * t);
-            showUI();
-        };
-
-        let paused = false;
-        let captured = false;
-
-        dom.timelineContainer.addEventListener('pointerdown', (event: PointerEvent) => {
-            if (!captured) {
-                handleScrub(event);
-                dom.timelineContainer.setPointerCapture(event.pointerId);
-                dom.time.classList.remove('hidden');
-                paused = state.animationPaused;
-                state.animationPaused = true;
-                captured = true;
-            }
-        });
-
-        dom.timelineContainer.addEventListener('pointermove', (event: PointerEvent) => {
-            if (captured) {
-                handleScrub(event);
-            }
-        });
-
-        dom.timelineContainer.addEventListener('pointerup', (event) => {
-            if (captured) {
-                dom.timelineContainer.releasePointerCapture(event.pointerId);
-                dom.time.classList.add('hidden');
-                state.animationPaused = paused;
-                captured = false;
-            }
-        });
-    });
-
-    // Camera mode UI
-    const updateCameraModeUI = () => {
-        dom.orbitCamera.classList.toggle('active', state.cameraMode === 'orbit');
-        dom.flyCamera.classList.toggle('active', state.cameraMode === 'fly');
-        dom.fpsCamera.classList.toggle('active', state.cameraMode === 'walk');
-    };
-
-    events.on('cameraMode:changed', updateCameraModeUI);
-
-    // Walk mode hint banner (shown once per session on first FPS entry)
-    let walkHintShown = false;
-
-    const getWalkHintText = () => {
-        if (state.inputMode === 'desktop') {
-            return localize('walk-hint.desktop');
-        }
-        return localize(state.gamingControls ? 'walk-hint.touch-gaming' : 'walk-hint.touch-tap');
-    };
-
-    events.on('cameraMode:changed', (value: string) => {
-        if (value === 'walk' && !walkHintShown && !isPointerCapturedMode()) {
-            walkHintShown = true;
-            dom.walkHint.textContent = getWalkHintText();
-            dom.walkHint.classList.remove('hidden');
-        } else if (value !== 'walk') {
-            dom.walkHint.classList.add('hidden');
-        }
-    });
-
-    const dismissWalkHint = () => dom.walkHint.classList.add('hidden');
-
-    dom.walkHint.addEventListener('click', dismissWalkHint);
-    events.on('inputEvent', (type: string) => {
-        if (type === 'interrupt') dismissWalkHint();
-    });
-
-    // show/hide the FPS button based on whether walk mode is offered
-    // (collision data exists AND scene is large enough to walk around in)
-    events.on('walkAllowed:changed', (value: boolean) => {
-        dom.fpsCamera.classList.toggle('hidden', !value);
-        // adjust fly button shape: middle when FPS is visible, right when hidden
-        dom.flyCamera.classList.toggle('middle', value);
-        dom.flyCamera.classList.toggle('right', !value);
-    });
-
-    // Collision overlay toggle + matching help-panel row (only visible when overlay is available)
-    events.on('hasCollisionOverlay:changed', (value: boolean) => {
-        dom.showCollision.classList.toggle('hidden', !value);
-        dom.desktopShowCollisionHelp.classList.toggle('hidden', !value);
-    });
-
-    dom.showCollision.addEventListener('click', () => {
+    dom.showCollisionRow.addEventListener('click', () => {
         state.collisionOverlayEnabled = !state.collisionOverlayEnabled;
     });
 
-    events.on('collisionOverlayEnabled:changed', (value: boolean) => {
-        dom.showCollision.classList.toggle('active', value);
+    on('collisionOverlayEnabled:changed', (value: boolean) => {
+        dom.showCollisionCheck.classList.toggle('sse-active', value);
     });
 
     dom.settings.addEventListener('click', () => {
-        dom.settingsPanel.classList.toggle('hidden');
-    });
-
-    dom.orbitCamera.addEventListener('click', () => {
-        state.cameraMode = 'orbit';
-    });
-
-    dom.flyCamera.addEventListener('click', () => {
-        state.cameraMode = 'fly';
-    });
-
-    dom.fpsCamera.addEventListener('click', () => {
-        events.fire('inputEvent', 'toggleWalk');
-    });
-
-    dom.reset.addEventListener('click', (event) => {
-        events.fire('inputEvent', 'reset', event);
-    });
-
-    dom.frame.addEventListener('click', (event) => {
-        events.fire('inputEvent', 'frame', event);
+        showSettings(!isVisible(dom.settingsPanel));
+        showUI();
     });
 
     // Initialize touch joystick for fly mode
-    initJoystick(dom, events, state);
+    disposers.push(initJoystick(viewer, root));
 
-    // Initialize annotation navigator
-    initAnnotationNav(dom, events, state, global.settings.annotations);
-
-    // Hide all UI (poster, loading bar, controls)
-    if (config.noui) {
-        dom.ui.classList.add('hidden');
+    disposers.push(initAnnotationControls(viewer, root));
+    if (viewer.annotations.length > 0) {
+        const annotations = new Annotations(viewer, root, global.camera, getPicker, getCameraProgress);
+        disposers.push(() => annotations.destroy());
     }
 
     // tooltips
     const tooltip = new Tooltip(dom.tooltip);
+    disposers.push(tooltip.destroy);
 
     tooltip.register(dom.play, localize('tooltip.play'), 'top');
     tooltip.register(dom.pause, localize('tooltip.pause'), 'top');
@@ -736,33 +559,19 @@ const initUI = (global: Global) => {
     tooltip.register(dom.fpsCamera, localize('tooltip.walk-mode'), 'top');
     tooltip.register(dom.reset, localize('tooltip.reset-camera'), 'bottom');
     tooltip.register(dom.frame, localize('tooltip.frame-scene'), 'bottom');
-    tooltip.register(dom.showCollision, localize('tooltip.show-collision'), 'top');
     tooltip.register(dom.settings, localize('tooltip.settings'), 'top');
     tooltip.register(dom.info, localize('tooltip.help'), 'top');
+    tooltip.register(dom.controlsButton, localize('tooltip.controls'), 'top');
     tooltip.register(dom.arMode, localize('tooltip.enter-ar'), 'top');
     tooltip.register(dom.vrMode, localize('tooltip.enter-vr'), 'top');
     tooltip.register(dom.enterFullscreen, localize('tooltip.fullscreen'), 'top');
     tooltip.register(dom.exitFullscreen, localize('tooltip.fullscreen'), 'top');
 
-    const isThirdPartyEmbedded = () => {
-        try {
-            return window.location.hostname !== window.parent.location.hostname;
-        } catch (e) {
-            // cross-origin iframe — parent location is inaccessible
-            return true;
+    return () => {
+        for (const dispose of disposers) {
+            dispose();
         }
     };
-
-    if (window.parent !== window && isThirdPartyEmbedded()) {
-        const viewUrl = new URL(window.location.href);
-        if (viewUrl.pathname === '/s') {
-            viewUrl.pathname = '/view';
-        }
-
-        (dom.viewerBranding as HTMLAnchorElement).href = viewUrl.toString();
-        dom.viewerBranding.classList.remove('hidden');
-        (dom.viewerTitle as HTMLAnchorElement).href = viewUrl.toString();
-    }
 };
 
 export { initPoster, initUI };

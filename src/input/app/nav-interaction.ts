@@ -1,16 +1,14 @@
 import { Vec3 } from 'playcanvas';
 
 import type { Collision } from '../../collision';
-import type { Picker } from '../../picker';
+import type { ScenePicker } from '../../picker';
 import type { Global } from '../../types';
 import { TAP_EPSILON } from '../shared';
 
 const tmpV = new Vec3();
 
-const canTargetFly = (global: Global) => (
-    global.state.cameraMode === 'fly' &&
-    !(global.state.inputMode === 'desktop' && global.state.gamingControls)
-);
+const canTargetFly = (global: Global) =>
+    global.state.cameraMode === 'fly' && !(global.state.inputMode === 'desktop' && global.state.gamingControls);
 
 // Mirror gaming-controls speed modifiers: shift = run/boost, ctrl = crawl/slow.
 // Multipliers match keyboard-mouse.ts so click-nav and held-key movement feel the same.
@@ -39,7 +37,7 @@ type PickTarget = {
 class NavInteraction {
     collision: Collision | null = null;
 
-    private _picker: Picker;
+    private _picker: ScenePicker;
 
     private _global: Global | null = null;
 
@@ -59,7 +57,7 @@ class NavInteraction {
 
     private _lastTap = { time: 0, x: 0, y: 0 };
 
-    constructor(picker: Picker) {
+    constructor(picker: ScenePicker) {
         this._picker = picker;
     }
 
@@ -68,11 +66,11 @@ class NavInteraction {
         const canvas = this._canvas;
         if (!global || !canvas) return;
         const { state } = global;
-        const canClickTarget = state.inputMode === 'desktop' && (
-            (state.cameraMode === 'walk' && !state.gamingControls) ||
-            canTargetFly(global) ||
-            state.cameraMode === 'orbit'
-        );
+        const canClickTarget =
+            state.inputMode === 'desktop' &&
+            ((state.cameraMode === 'walk' && !state.gamingControls) ||
+                canTargetFly(global) ||
+                state.cameraMode === 'orbit');
         if (canClickTarget) {
             canvas.style.cursor = this._mouseClickTracking ? 'default' : 'pointer';
         } else {
@@ -94,14 +92,22 @@ class NavInteraction {
         camera.camera!.screenToWorld(offsetX, offsetY, 1.0, tmpV);
         tmpV.sub(cameraPos).normalize();
 
+        // a camera inside solid geometry picks where the ray leaves it, not its own position
         const hit = this.collision.queryRay(
-            cameraPos.x, cameraPos.y, cameraPos.z,
-            tmpV.x, tmpV.y, tmpV.z,
-            camera.camera!.farClip
+            cameraPos.x,
+            cameraPos.y,
+            cameraPos.z,
+            tmpV.x,
+            tmpV.y,
+            tmpV.z,
+            camera.camera!.farClip,
+            true
         );
 
         if (!hit) return null;
 
+        // an exit's surface faces along the ray, so its normal is found looking back along it
+        if (hit.exit) tmpV.mulScalar(-1);
         const sn = this.collision.querySurfaceNormal(hit.x, hit.y, hit.z, tmpV.x, tmpV.y, tmpV.z);
         return {
             position: new Vec3(hit.x, hit.y, hit.z),
@@ -119,10 +125,7 @@ class NavInteraction {
             return collisionTarget;
         }
 
-        const result = await this._picker.pickSurface(
-            offsetX / canvas.clientWidth,
-            offsetY / canvas.clientHeight
-        );
+        const result = await this._picker.pickSurface(offsetX / canvas.clientWidth, offsetY / canvas.clientHeight);
         if (result) {
             return result;
         }
@@ -175,9 +178,11 @@ class NavInteraction {
         // reliable native dblclick events on the canvas.
         const now = Date.now();
         const delay = Math.max(0, now - this._lastTap.time);
-        if (delay < 300 &&
+        if (
+            delay < 300 &&
             Math.abs(event.clientX - this._lastTap.x) < 8 &&
-            Math.abs(event.clientY - this._lastTap.y) < 8) {
+            Math.abs(event.clientY - this._lastTap.y) < 8
+        ) {
             this._suppressClick = true;
             events.fire('inputEvent', 'dblclick', event);
             this._lastTap.time = 0;
@@ -239,24 +244,26 @@ class NavInteraction {
         if (eventName !== 'dblclick') return;
         if (!(event instanceof MouseEvent)) return;
         const { events, state } = global;
-        // dblclick swaps the active mode and uses the picked target:
-        //   fly          → orbit, focus orbit at point
-        //   orbit / walk → fly, navigate fly toward point
+        // dblclick/double-tap in gaming controls does nothing, like click/tap
+        if ((state.cameraMode === 'walk' || state.cameraMode === 'fly') && state.gamingControls) return;
+
         const request = ++this._targetPickRequest;
         const target = await this._pickSceneTarget(event.offsetX, event.offsetY);
         if (!target || request !== this._targetPickRequest) return;
 
-        const currentMode = this._global?.state.cameraMode;
-        if (currentMode === 'fly') {
-            // 'pick' switches mode to orbit, which cancels the active fly nav
-            // and would clobber any pre-set orbit target — set it after.
+        const currentState = this._global?.state;
+        if (!currentState) return;
+        if (currentState.cameraMode === 'walk') {
+            if (!currentState.gamingControls) {
+                // run to the picked point (same multiplier as shift-click)
+                events.fire('navigateTo', target.position, target.normal, 2);
+            }
+        } else {
+            // in other modes dblclick focuses orbit on the picked point.
+            // 'pick' switches mode to orbit, which cancels any active navigation
+            // and would clobber a pre-set orbit target — set it after.
             events.fire('pick', target.position);
             events.fire('orbitTarget:set', target.position, target.normal);
-        } else if (currentMode === 'orbit' || currentMode === 'walk') {
-            state.cameraMode = 'fly';
-            // Modifiers apply against the destination mode (fly), not the source.
-            const speedMul = computeClickSpeedMul(event, 'fly');
-            events.fire('navigateTo', target.position, target.normal, speedMul);
         }
     };
 
@@ -290,7 +297,7 @@ class NavInteraction {
         canvas.addEventListener('pointermove', this._onPointerMove);
         canvas.addEventListener('pointerup', this._onPointerUp);
 
-        // double-click/tap fallback -> fly target or orbit focus (skipped in walk mode)
+        // double-click/tap fallback -> run to walk target or orbit focus
         events.on('inputEvent', this._onInputEvent);
 
         // mobile tap (no movement) → walk/fly target or orbit focus

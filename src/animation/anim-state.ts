@@ -1,7 +1,8 @@
 import { Vec3 } from 'playcanvas';
 
 import { CubicSpline } from '../core/spline';
-import { AnimTrack } from '../settings';
+import type { AnimTrack } from '../settings';
+
 import { AnimCursor } from './anim-cursor';
 
 // manage the state of a camera animation track
@@ -57,9 +58,14 @@ class AnimState {
             points.push(fov[i]);
         }
 
-        const extra = (duration === times[times.length - 1] / frameRate) ? 1 : 0;
+        const extra = duration === times[times.length - 1] / frameRate ? 1 : 0;
 
-        const spline = CubicSpline.fromPointsLooping((duration + extra) * frameRate, times, points, smoothness);
+        // 'repeat' wraps the path from the last key back to the first; 'none' and
+        // 'pingpong' clamp at the outer keys, holding the end poses instead
+        const spline =
+            loopMode === 'repeat'
+                ? CubicSpline.fromPointsLooping((duration + extra) * frameRate, times, points, smoothness)
+                : CubicSpline.fromPoints(times, points, smoothness);
 
         return new AnimState(spline, duration, loopMode, frameRate);
     }

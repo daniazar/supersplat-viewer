@@ -9,87 +9,98 @@ import {
     assertTuple3
 } from './validate-utils';
 
+/** A camera animation track. Only the first track in a settings file is played. */
 type AnimTrack = {
-    name: string,
-    duration: number,
-    frameRate: number,
-    loopMode: 'none' | 'repeat' | 'pingpong',
-    interpolation: 'step' | 'spline',
-    smoothness: number,
+    name: string;
+    duration: number;
+    frameRate: number;
+    loopMode: 'none' | 'repeat' | 'pingpong';
+    interpolation: 'step' | 'spline';
+    smoothness: number;
     keyframes: {
-        times: number[],
+        times: number[];
         values: {
-            position: number[],
-            target: number[],
-            fov: number[],
-        }
-    }
+            position: number[];
+            target: number[];
+            fov: number[];
+        };
+    };
 };
 
+/** A camera position, look-at target and vertical field of view in degrees. */
 type CameraPose = {
-    position: [number, number, number],
-    target: [number, number, number],
-    fov: number
+    position: [number, number, number];
+    target: [number, number, number];
+    fov: number;
 };
 
+/** A camera. Only the first camera in a settings file is used. */
 type Camera = {
-    initial: CameraPose,
+    initial: CameraPose;
 };
 
+/** A point of interest in the scene, with the camera framing used to view it. */
 type Annotation = {
-    position: [number, number, number],
-    title: string,
-    text: string,
-    extras?: any,
+    position: [number, number, number];
+    title: string;
+    text: string;
+    extras?: unknown;
     camera: Camera;
 };
 
+/** Post-processing applied to the rendered image. Each effect is independently toggled. */
 type PostEffectSettings = {
     sharpness: {
-        enabled: boolean,
-        amount: number,
-    },
+        enabled: boolean;
+        amount: number;
+    };
     bloom: {
-        enabled: boolean,
-        intensity: number,
-        blurLevel: number,
-    },
+        enabled: boolean;
+        intensity: number;
+        blurLevel: number;
+    };
     grading: {
-        enabled: boolean,
-        brightness: number,
-        contrast: number,
-        saturation: number,
-        tint: [number, number, number],
-    },
+        enabled: boolean;
+        brightness: number;
+        contrast: number;
+        saturation: number;
+        tint: [number, number, number];
+    };
     vignette: {
-        enabled: boolean,
-        intensity: number,
-        inner: number,
-        outer: number,
-        curvature: number,
-    },
+        enabled: boolean;
+        intensity: number;
+        inner: number;
+        outer: number;
+        curvature: number;
+    };
     fringing: {
-        enabled: boolean,
-        intensity: number
-    }
+        enabled: boolean;
+        intensity: number;
+    };
 };
 
+/**
+ * A published experience: what is in the scene and how it is presented.
+ *
+ * This is the wire format of `settings.json`. Read it with {@link importSettings}, which
+ * migrates older versions forward.
+ */
 type ExperienceSettings = {
-    version: 2,
-    tonemapping: 'none' | 'linear' | 'filmic' | 'hejl' | 'aces' | 'aces2' | 'neutral',
-    highPrecisionRendering: boolean,
-    soundUrl?: string,
+    version: 2;
+    tonemapping: 'none' | 'linear' | 'filmic' | 'hejl' | 'aces' | 'aces2' | 'neutral';
+    highPrecisionRendering: boolean;
+    soundUrl?: string;
     background: {
-        color: [number, number, number],
-        skyboxUrl?: string
-    },
-    postEffectSettings: PostEffectSettings,
+        color: [number, number, number];
+        skyboxUrl?: string;
+    };
+    postEffectSettings: PostEffectSettings;
 
-    animTracks: AnimTrack[],
-    cameras: Camera[],
-    annotations: Annotation[],
+    animTracks: AnimTrack[];
+    cameras: Camera[];
+    annotations: Annotation[];
 
-    startMode: 'default' | 'animTrack' | 'annotation'
+    startMode: 'default' | 'animTrack' | 'annotation';
 };
 
 const TONEMAPPING = ['none', 'linear', 'filmic', 'hejl', 'aces', 'aces2', 'neutral'] as const;
@@ -199,4 +210,4 @@ const validateV2 = (data: unknown): ExperienceSettings => {
 };
 
 export { validateV2 };
-export type { AnimTrack, Camera, Annotation, PostEffectSettings, ExperienceSettings };
+export type { AnimTrack, Camera, CameraPose, Annotation, PostEffectSettings, ExperienceSettings };
