@@ -1,5 +1,7 @@
 import { Vec3 } from 'playcanvas';
 
+import { FurnitureBoxTool } from './realtor/furniture-box';
+import type { FurnitureBoxSpec } from './realtor/furniture-box';
 import { HotspotPicker } from './realtor/hotspot-picker';
 import { MeasurementTool } from './realtor/measurement-tool';
 import type { MeasurementUnit } from './realtor/measurement-tool';
@@ -33,6 +35,11 @@ type ViewerCommand =
     | { type: 'END_HOTSPOT_PICK' }
     | { type: 'GET_SCENE_INFO' }
     | { type: 'CAPTURE_SNAPSHOT'; format?: 'image/png' | 'image/jpeg'; quality?: number }
+    | { type: 'RECORD_REEL'; durationSeconds?: number }
+    | { type: 'BEGIN_FURNITURE_PLACE'; spec?: Partial<FurnitureBoxSpec> }
+    | { type: 'END_FURNITURE_PLACE' }
+    | { type: 'ROTATE_FURNITURE'; deltaDeg?: number }
+    | { type: 'CLEAR_FURNITURE' }
     | { type: 'START_XR'; mode: 'vr' | 'ar' }
     | { type: 'END_XR' };
 
@@ -92,6 +99,13 @@ const initPostMessageBridge = (viewer: Viewer) => {
         postToParent({
             type: 'HOTSPOT_PICKED',
             ...result
+        });
+    });
+
+    const furnitureTool = new FurnitureBoxTool(global, viewer.picker, (payload) => {
+        postToParent({
+            type: 'FURNITURE_UPDATE',
+            ...payload
         });
     });
 
@@ -292,6 +306,7 @@ const initPostMessageBridge = (viewer: Viewer) => {
             }
             case 'BEGIN_MEASUREMENT':
                 hotspotPicker.stop();
+                furnitureTool.stop();
                 measurementTool.start(command.unit);
                 break;
             case 'END_MEASUREMENT':
@@ -305,10 +320,25 @@ const initPostMessageBridge = (viewer: Viewer) => {
                 break;
             case 'BEGIN_HOTSPOT_PICK':
                 measurementTool.stop();
+                furnitureTool.stop();
                 hotspotPicker.start();
                 break;
             case 'END_HOTSPOT_PICK':
                 hotspotPicker.stop();
+                break;
+            case 'BEGIN_FURNITURE_PLACE':
+                measurementTool.stop();
+                hotspotPicker.stop();
+                furnitureTool.start(command.spec);
+                break;
+            case 'END_FURNITURE_PLACE':
+                furnitureTool.stop();
+                break;
+            case 'ROTATE_FURNITURE':
+                furnitureTool.rotateLast(command.deltaDeg ?? 45);
+                break;
+            case 'CLEAR_FURNITURE':
+                furnitureTool.clear();
                 break;
             case 'GET_SCENE_INFO':
                 emitSceneInfo(viewer, postToParent);
@@ -334,6 +364,72 @@ const initPostMessageBridge = (viewer: Viewer) => {
                     }
                 });
                 app.renderNextFrame = true;
+                break;
+            }
+            case 'RECORD_REEL': {
+                const durationSec = clamp(command.durationSeconds ?? 6, 2, 20);
+                const canvas = app.graphicsDevice?.canvas as HTMLCanvasElement | undefined;
+                if (!canvas || typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+                    postToParent({ type: 'REEL_ERROR', error: 'Canvas video recording is not supported in this browser.' });
+                    return;
+                }
+                const prevMode = state.cameraMode;
+                const prevPaused = state.animationPaused;
+                const useAnim = state.hasAnimation;
+                if (useAnim) {
+                    state.cameraMode = 'anim';
+                    state.animationPaused = false;
+                }
+                const stream = canvas.captureStream(30);
+                const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ?
+                    'video/webm;codecs=vp9' :
+                    'video/webm';
+                const chunks: Blob[] = [];
+                const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 12_000_000 });
+                recorder.ondataavailable = (e) => {
+                    if (e.data.size > 0) chunks.push(e.data);
+                };
+                const startMs = performance.now();
+                let orbitTimer: number | null = null;
+                const stepLoop = () => {
+                    const elapsed = (performance.now() - startMs) / 1000;
+                    postToParent({
+                        type: 'REEL_PROGRESS',
+                        progress: Math.min(99, Math.round((elapsed / durationSec) * 100))
+                    });
+                    if (!useAnim && viewer.cameraManager) {
+                        viewer.cameraManager.camera.angles.y += 1.2;
+                        viewer.cameraManager.snap();
+                    }
+                    app.renderNextFrame = true;
+                };
+                orbitTimer = window.setInterval(stepLoop, 50);
+
+                recorder.onstop = () => {
+                    if (orbitTimer !== null) clearInterval(orbitTimer);
+                    state.cameraMode = prevMode;
+                    state.animationPaused = prevPaused;
+                    const blob = new Blob(chunks, { type: mimeType });
+                    void blob.arrayBuffer().then((buffer) => {
+                        window.parent?.postMessage(
+                            {
+                                type: 'REEL_READY',
+                                buffer,
+                                mimeType,
+                                durationSeconds: durationSec
+                            },
+                            config.parentOrigin || '*',
+                            [buffer]
+                        );
+                    });
+                };
+
+                recorder.start(250);
+                window.setTimeout(() => {
+                    if (recorder.state === 'recording') {
+                        recorder.stop();
+                    }
+                }, durationSec * 1000);
                 break;
             }
             case 'START_XR': {
