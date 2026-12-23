@@ -32,7 +32,9 @@ type ViewerCommand =
     | { type: 'BEGIN_HOTSPOT_PICK' }
     | { type: 'END_HOTSPOT_PICK' }
     | { type: 'GET_SCENE_INFO' }
-    | { type: 'CAPTURE_SNAPSHOT'; format?: 'image/png' | 'image/jpeg'; quality?: number };
+    | { type: 'CAPTURE_SNAPSHOT'; format?: 'image/png' | 'image/jpeg'; quality?: number }
+    | { type: 'START_XR'; mode: 'vr' | 'ar' }
+    | { type: 'END_XR' };
 
 const focusTarget = new Vec3();
 
@@ -61,6 +63,11 @@ const emitSceneInfo = (viewer: Viewer, postToParent: (msg: Record<string, unknow
         cameraMode: state.cameraMode,
         renderer,
         annotationsCount: settings.annotations.length,
+        hasVR: state.hasVR,
+        hasAR: state.hasAR,
+        canStartVR: state.canStartVR,
+        canStartAR: state.canStartAR,
+        xrMode: state.xrMode,
         bounds: {
             min: [min.x, min.y, min.z],
             max: [max.x, max.y, max.z],
@@ -329,6 +336,34 @@ const initPostMessageBridge = (viewer: Viewer) => {
                 app.renderNextFrame = true;
                 break;
             }
+            case 'START_XR': {
+                const mode = command.mode === 'ar' ? 'ar' : 'vr';
+                void viewer.startXR(mode).then(() => {
+                    postToParent({
+                        type: 'XR_STATUS',
+                        xrMode: state.xrMode,
+                        hasVR: state.hasVR,
+                        hasAR: state.hasAR,
+                        canStartVR: state.canStartVR,
+                        canStartAR: state.canStartAR
+                    });
+                }).catch((err: unknown) => {
+                    postToParent({
+                        type: 'XR_STATUS',
+                        xrMode: state.xrMode,
+                        hasVR: state.hasVR,
+                        hasAR: state.hasAR,
+                        canStartVR: state.canStartVR,
+                        canStartAR: state.canStartAR,
+                        error: err instanceof Error ? err.message : String(err)
+                    });
+                });
+                break;
+            }
+            case 'END_XR': {
+                void viewer.endXR().catch(() => {});
+                break;
+            }
             case 'SET_TIME_OF_DAY':
                 events.fire('splattour:command', command);
                 app.renderNextFrame = true;
@@ -371,6 +406,22 @@ const initPostMessageBridge = (viewer: Viewer) => {
         lastMode = state.cameraMode;
         emitCameraUpdate();
     });
+
+    const onXrChanged = () => {
+        postToParent({
+            type: 'XR_STATUS',
+            xrMode: state.xrMode,
+            hasVR: state.hasVR,
+            hasAR: state.hasAR,
+            canStartVR: state.canStartVR,
+            canStartAR: state.canStartAR
+        });
+    };
+    events.on('xrMode:changed', onXrChanged);
+    events.on('hasVR:changed', onXrChanged);
+    events.on('hasAR:changed', onXrChanged);
+    events.on('canStartVR:changed', onXrChanged);
+    events.on('canStartAR:changed', onXrChanged);
 
     events.on('firstFrame', () => {
         emitSceneInfo(viewer, postToParent);
