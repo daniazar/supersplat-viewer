@@ -18,20 +18,13 @@ type InputMode = 'desktop' | 'touch';
 /** Immersive session kind accepted by {@link ViewerHandle.startXR}. */
 type XrMode = 'ar' | 'vr';
 
-/**
- * A position of the Quality slider, left to right. Each picks the splat budget from the device
- * class's ladder (desktop 2 / 4 / 8 / 16 million, phones and tablets 1 / 2 / 4 / 8), and on the
- * sorted renderer `performance` also renders at half resolution (the stochastic renderer keeps
- * full resolution). Positions the device cannot hold are listed out of
- * {@link ViewerState.qualityAvailable}.
- */
 type QualityLevel = 'performance' | 'default' | 'high' | 'max';
 
 // the createViewer options with every default applied: what the viewer reads at runtime, and
 // immutable once it starts. The flags are documented on ViewerFlags
 type Config = ViewerAssets &
-    Required<Omit<ViewerFlags, 'hpr' | 'aa' | 'budget' | 'lang'>> &
-    Pick<ViewerFlags, 'hpr' | 'aa' | 'budget' | 'lang'> & {
+    Required<Omit<ViewerFlags, 'hpr' | 'aa' | 'budget' | 'lang' | 'nobranding' | 'parentOrigin'>> &
+    Pick<ViewerFlags, 'hpr' | 'aa' | 'budget' | 'lang' | 'nobranding' | 'parentOrigin'> & {
         poster?: HTMLImageElement;
         contents: Promise<Response>;
         onInfo?: (() => void) | false;

@@ -172,6 +172,7 @@ class CameraManager {
 
         controllers.orbit.fov = resetCamera.fov;
         controllers.fly.fov = resetCamera.fov;
+        controllers.walk.fov = Math.min(Math.max(resetCamera.fov, 45), 68);
         controllers.fly.collision = collision;
         controllers.walk.collision = collision;
 
@@ -440,28 +441,11 @@ class CameraManager {
         this.selectAnnotation = (annotation: Annotation) => {
             events.fire('orbitTarget:clear');
 
-            // switch to orbit camera on pick
-            state.cameraMode = 'orbit';
-
             const { initial } = annotation.camera;
 
-            // construct camera
+            // construct target camera pose
             tmpCamera.fov = initial.fov;
             tmpCamera.look(new Vec3(initial.position), new Vec3(initial.target));
-
-            // orbit at the annotation's depth along the view rather than about the authored
-            // target, which is often a hair in front of the lens or far past the subject. The
-            // new focus lies on the same view ray, so the pose is unchanged. An annotation
-            // behind the camera keeps the authored target
-            tmpCamera.calcFocusPoint(tmpv);
-            tmpv.sub(tmpCamera.position).normalize();
-            const depth = tmpv2
-                .set(...annotation.position)
-                .sub(tmpCamera.position)
-                .dot(tmpv);
-            if (depth > 1e-3) {
-                tmpCamera.distance = depth;
-            }
 
             // longer for a longer move: travel relative to the scene's size, plus how far the
             // view turns
@@ -482,6 +466,35 @@ class CameraManager {
 
             const travelEase = settleFrom(slope);
             const turnEase = settleFrom(slope * TURN_LEAD);
+
+            if (!isObjectExperience) {
+                // Inside an indoor room/environment: stay in first-person look-around (fly mode)
+                // so dragging rotates smoothly IN PLACE around the viewer's eye instead of swinging
+                // on a 2m orbit boom arm through walls and furniture.
+                state.cameraMode = 'fly';
+                controllers.fly.fov = tmpCamera.fov;
+                controllers.fly.goto(tmpCamera);
+                startTransition(duration, travelEase, (x) => turnEase(Math.min(1, x / TURN_LEAD)));
+                return;
+            }
+
+            // Object experience (camera outside scene bounds): orbit around the annotation subject
+            state.cameraMode = 'orbit';
+
+            // orbit at the annotation's depth along the view rather than about the authored
+            // target, which is often a hair in front of the lens or far past the subject. The
+            // new focus lies on the same view ray, so the pose is unchanged. An annotation
+            // behind the camera keeps the authored target
+            tmpCamera.calcFocusPoint(tmpv);
+            tmpv.sub(tmpCamera.position).normalize();
+            const depth = tmpv2
+                .set(...annotation.position)
+                .sub(tmpCamera.position)
+                .dot(tmpv);
+            if (depth > 1e-3) {
+                tmpCamera.distance = depth;
+            }
+
             controllers.orbit.goto(tmpCamera);
             startTransition(duration, travelEase, (x) => turnEase(Math.min(1, x / TURN_LEAD)));
         };

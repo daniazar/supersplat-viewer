@@ -121,6 +121,10 @@ type ViewerFlags = {
     debug?: boolean;
     /** Ui language. Default: detected from the browser. */
     lang?: string;
+    /** Hide branding for white-label / MLS unbranded embeds. */
+    nobranding?: boolean;
+    /** Optional expected parent origin for postMessage bridge. */
+    parentOrigin?: string;
     /**
      * Publish `window.app`, `scrubTo`, `captureFrame`, `animationDuration` and the debug panel's
      * camera-state hooks. The standalone document turns this on for the thumbnail pipeline; an

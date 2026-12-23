@@ -5,7 +5,14 @@ import type { PointerLockManager } from './pointer-lock';
 const isCaptureMode = (mode: string) => mode === 'walk' || mode === 'fly';
 
 const isWasdKey = (event: KeyboardEvent) =>
-    event.code === 'KeyW' || event.code === 'KeyA' || event.code === 'KeyS' || event.code === 'KeyD';
+    event.code === 'KeyW' ||
+    event.code === 'KeyA' ||
+    event.code === 'KeyS' ||
+    event.code === 'KeyD' ||
+    event.code === 'ArrowUp' ||
+    event.code === 'ArrowDown' ||
+    event.code === 'ArrowLeft' ||
+    event.code === 'ArrowRight';
 
 // The shortcut a key press stands for. A key that types a Latin character keeps using it, so
 // the shortcuts follow the key labels (Dvorak moves them, as it should). A key that types

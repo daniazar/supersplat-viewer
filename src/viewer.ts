@@ -185,6 +185,10 @@ class Viewer {
 
     picker: ScenePicker;
 
+    sceneBound = new BoundingBox();
+
+    forceRenderNextFrame = false;
+
     voxelOverlay: VoxelDebugOverlay | null = null;
 
     meshOverlay: MeshDebugOverlay | null = null;
@@ -346,7 +350,7 @@ class Viewer {
 
         const prevProj = new Mat4();
         const prevWorld = new Mat4();
-        const sceneBound = new BoundingBox();
+        const sceneBound = this.sceneBound;
 
         // track the camera state and trigger a render when it changes
         app.on('framerender', () => {
