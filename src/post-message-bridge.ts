@@ -41,7 +41,8 @@ type ViewerCommand =
     | { type: 'ROTATE_FURNITURE'; deltaDeg?: number }
     | { type: 'CLEAR_FURNITURE' }
     | { type: 'START_XR'; mode: 'vr' | 'ar' }
-    | { type: 'END_XR' };
+    | { type: 'END_XR' }
+    | { type: 'SET_VIEWPOINT_LOCK'; enabled: boolean };
 
 const focusTarget = new Vec3();
 
@@ -68,6 +69,7 @@ const emitSceneInfo = (viewer: Viewer, postToParent: (msg: Record<string, unknow
         hasCollision: state.hasCollision,
         hasAnimation: state.hasAnimation,
         cameraMode: state.cameraMode,
+        viewpointLocked: viewer.cameraManager?.isViewpointLocked() ?? false,
         renderer,
         annotationsCount: settings.annotations.length,
         hasVR: state.hasVR,
@@ -458,6 +460,15 @@ const initPostMessageBridge = (viewer: Viewer) => {
             }
             case 'END_XR': {
                 void viewer.endXR().catch(() => {});
+                break;
+            }
+            case 'SET_VIEWPOINT_LOCK': {
+                if (!viewer.cameraManager) {
+                    return;
+                }
+                viewer.cameraManager.setViewpointLock(Boolean(command.enabled));
+                emitSceneInfo(viewer, postToParent);
+                emitCameraUpdate();
                 break;
             }
             case 'SET_TIME_OF_DAY':

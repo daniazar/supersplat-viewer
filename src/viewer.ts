@@ -658,7 +658,7 @@ class Viewer {
                 }
 
                 state.hasCollision = true;
-                state.walkAllowed = isWalkAllowed(sceneBound, collision);
+                state.walkAllowed = !this.cameraManager?.isViewpointLocked() && isWalkAllowed(sceneBound, collision);
 
                 // Create collision debug overlay (voxel uses a compute shader, mesh
                 // uses standard line rendering). The voxel path requires WebGPU.

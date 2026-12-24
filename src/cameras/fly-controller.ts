@@ -32,6 +32,9 @@ class FlyController implements CameraController {
 
     rotateDamping = DEFAULT_CONTROLLER_DAMPING;
 
+    /** Optional panorama / balcony anchor that locks camera translation inside a small safe radius while allowing full 360° look-around & FOV zoom. */
+    viewpointAnchor: { position: Vec3; maxRadius: number } | null = null;
+
     private _position = new Vec3();
 
     private _angles = new Vec3();
@@ -94,6 +97,17 @@ class FlyController implements CameraController {
 
     onEnter(camera: Camera): void {
         this.goto(camera);
+
+        if (this.viewpointAnchor) {
+            // Keep camera anchored inside the safe panoramic viewpoint envelope; do not let
+            // collision push it off the balcony/viewpoint.
+            this._clampToAnchor();
+            this._pendingCollision = null;
+            this._mover.collision = null;
+            this._mover.reset(this._position);
+            this._storeSpawn();
+            return;
+        }
 
         // Entry may follow a previous one that ended with collision held, so start from the
         // collision we have either way and drop that hold. Otherwise the block below would be
@@ -187,7 +201,37 @@ class FlyController implements CameraController {
         this._spawn.store(this._position, this._angles, this._distance);
     }
 
+    private _clampToAnchor() {
+        if (!this.viewpointAnchor) return;
+        const { position: anchor, maxRadius } = this.viewpointAnchor;
+        offset.sub2(this._position, anchor);
+        const dist = offset.length();
+        if (dist > maxRadius) {
+            if (maxRadius <= 1e-4) {
+                this._position.copy(anchor);
+            } else {
+                offset.mulScalar(maxRadius / dist);
+                this._position.add2(anchor, offset);
+            }
+        }
+    }
+
     private _step(move: number[]) {
+        if (this.viewpointAnchor) {
+            // In Balcony / Panorama Viewpoint Lock mode, forward/back scroll zooms optical FOV
+            // smoothly (28°–85°) while lateral movement is gently damped & strictly clamped to maxRadius.
+            if (Math.abs(move[2]) > 1e-5) {
+                this.fov = Math.min(85, Math.max(28, this.fov + move[2] * 14));
+            }
+            if (this.viewpointAnchor.maxRadius > 0.01 && (Math.abs(move[0]) > 1e-5 || Math.abs(move[1]) > 1e-5)) {
+                setCameraBasis(this._angles, forward, right, up);
+                setBasisOffset(offset, move[0] * 0.15, move[1] * 0.15, 0, forward, right, up);
+                this._position.add(offset);
+            }
+            this._clampToAnchor();
+            return;
+        }
+
         setCameraBasis(this._angles, forward, right, up);
 
         setBasisOffset(offset, move[0], move[1], move[2], forward, right, up);

@@ -79,6 +79,13 @@ type PostEffectSettings = {
     };
 };
 
+/** Optional panorama / balcony viewpoint lock (keeps camera anchored while allowing 360° look-around & FOV zoom). */
+type ViewpointLock = {
+    enabled: boolean;
+    position: [number, number, number];
+    maxRadius?: number;
+};
+
 /**
  * A published experience: what is in the scene and how it is presented.
  *
@@ -101,6 +108,7 @@ type ExperienceSettings = {
     annotations: Annotation[];
 
     startMode: 'default' | 'animTrack' | 'annotation';
+    viewpointLock?: ViewpointLock;
 };
 
 const TONEMAPPING = ['none', 'linear', 'filmic', 'hejl', 'aces', 'aces2', 'neutral'] as const;
@@ -206,8 +214,15 @@ const validateV2 = (data: unknown): ExperienceSettings => {
 
     assertEnum(obj.startMode, START_MODES, 'settings.startMode');
 
+    if (obj.viewpointLock !== undefined) {
+        const vl = assertObject(obj.viewpointLock, 'settings.viewpointLock');
+        assertBoolean(vl.enabled, 'settings.viewpointLock.enabled');
+        assertTuple3(vl.position, 'settings.viewpointLock.position');
+        if (vl.maxRadius !== undefined) assertNumber(vl.maxRadius, 'settings.viewpointLock.maxRadius');
+    }
+
     return data as ExperienceSettings;
 };
 
 export { validateV2 };
-export type { AnimTrack, Camera, CameraPose, Annotation, PostEffectSettings, ExperienceSettings };
+export type { AnimTrack, Camera, CameraPose, Annotation, PostEffectSettings, ViewpointLock, ExperienceSettings };

@@ -102,6 +102,12 @@ class CameraManager {
     // and the mode the camera falls back to when an animation is interrupted.
     setCollision: (collision: Collision | null) => void;
 
+    /** Toggle Balcony / Panorama Viewpoint Lock on or off dynamically. */
+    setViewpointLock: (enabled: boolean) => void;
+
+    /** Whether camera translation is currently locked to a panoramic viewpoint. */
+    isViewpointLocked: () => boolean;
+
     // Whether the start camera is outside the scene bounds: an object to orbit rather than a
     // scene to be in. XR holds and grabs the splat by the same test
     readonly isObjectExperience: boolean;
@@ -130,14 +136,27 @@ class CameraManager {
     constructor(global: Global, bbox: BoundingBox, collision: Collision | null = null, cameraAnimation = true) {
         const { events, settings, state } = global;
 
-        let walkAllowed = isWalkAllowed(bbox, collision);
-
         const camera0 = settings.cameras[0]?.initial;
         const defaultFov = camera0?.fov ?? DEFAULT_CAMERA_FOV;
         const frameCamera = createFrameCamera(bbox, defaultFov);
         const resetCamera = camera0
             ? createCamera(new Vec3(camera0.position), new Vec3(camera0.target), camera0.fov)
             : frameCamera;
+
+        const initialLock = settings.viewpointLock?.enabled
+            ? {
+                  position: new Vec3(settings.viewpointLock.position),
+                  maxRadius: Math.max(0, settings.viewpointLock.maxRadius ?? 0.04)
+              }
+            : null;
+        let viewpointLocked = Boolean(initialLock);
+        const defaultLockAnchor = initialLock ?? {
+            position: resetCamera.position.clone(),
+            maxRadius: 0.04
+        };
+        let lastCollision: Collision | null = collision;
+
+        let walkAllowed = !viewpointLocked && isWalkAllowed(bbox, collision);
 
         const getAnimTrack = (initial: Camera, isObjectExperience: boolean) => {
             const { animTracks } = settings;
@@ -173,7 +192,8 @@ class CameraManager {
         controllers.orbit.fov = resetCamera.fov;
         controllers.fly.fov = resetCamera.fov;
         controllers.walk.fov = Math.min(Math.max(resetCamera.fov, 45), 68);
-        controllers.fly.collision = collision;
+        controllers.fly.viewpointAnchor = viewpointLocked ? defaultLockAnchor : null;
+        controllers.fly.collision = viewpointLocked ? null : collision;
         controllers.walk.collision = collision;
 
         const walkSource = new WalkSource();
@@ -197,12 +217,21 @@ class CameraManager {
         }
 
         // initialize camera mode and initial camera position
-        state.cameraMode = controllers.anim ? 'anim' : isObjectExperience ? 'orbit' : walkAllowed ? 'walk' : 'fly';
+        state.cameraMode = viewpointLocked
+            ? 'fly'
+            : controllers.anim
+              ? 'anim'
+              : isObjectExperience
+                ? 'orbit'
+                : walkAllowed
+                  ? 'walk'
+                  : 'fly';
         this.camera.copy(resetCamera);
 
         const target = new Camera(this.camera); // the active controller updates this
         const from = new Camera(this.camera); // stores the previous camera state during transition
-        const defaultMode = (): CameraMode => (isObjectExperience ? 'orbit' : walkAllowed ? 'walk' : 'fly');
+        const defaultMode = (): CameraMode =>
+            viewpointLocked ? 'fly' : isObjectExperience ? 'orbit' : walkAllowed ? 'walk' : 'fly';
 
         // null until the first mode change, so the fallback tracks `walkAllowed` if collision
         // attaches before the user has moved
@@ -240,9 +269,34 @@ class CameraManager {
         this.transitionProgress = () => (transitionTimer < 1 ? transitionEase(transitionTimer) : 1);
 
         this.setCollision = (value: Collision | null) => {
-            controllers.fly.collision = value;
+            lastCollision = value;
+            controllers.fly.collision = viewpointLocked ? null : value;
             controllers.walk.collision = value;
-            walkAllowed = isWalkAllowed(bbox, value);
+            walkAllowed = !viewpointLocked && isWalkAllowed(bbox, value);
+            state.walkAllowed = walkAllowed;
+        };
+
+        this.isViewpointLocked = () => viewpointLocked;
+
+        this.setViewpointLock = (enabled: boolean) => {
+            viewpointLocked = enabled;
+            controllers.fly.viewpointAnchor = enabled ? defaultLockAnchor : null;
+            controllers.fly.collision = enabled ? null : lastCollision;
+            walkAllowed = !enabled && isWalkAllowed(bbox, lastCollision);
+            state.walkAllowed = walkAllowed;
+            if (enabled) {
+                walkSource.cancel();
+                flySource.cancel();
+                events.fire('navTarget:clear');
+                events.fire('orbitTarget:clear');
+                // Snap back to the panoramic anchor while preserving current look direction
+                tmpCamera.copy(this.camera);
+                tmpCamera.position.copy(defaultLockAnchor.position);
+                state.cameraMode = 'fly';
+                controllers.fly.goto(tmpCamera);
+                startTransition(0.45);
+            }
+            global.app.renderNextFrame = true;
         };
 
         this.snap = () => {
@@ -304,6 +358,13 @@ class CameraManager {
         events.on('inputEvent', (eventName) => {
             switch (eventName) {
                 case 'frame':
+                    if (viewpointLocked) {
+                        flySource.cancel();
+                        startTransition();
+                        controllers.fly.fov = resetCamera.fov;
+                        controllers.fly.goto(resetCamera);
+                        break;
+                    }
                     events.fire('orbitTarget:clear');
                     state.cameraMode = 'orbit';
                     controllers.orbit.goto(frameCamera);
@@ -426,6 +487,16 @@ class CameraManager {
 
         // handle user picking in the scene
         events.on('pick', (position: Vec3) => {
+            if (viewpointLocked) {
+                // Smoothly rotate head toward clicked point from the locked panoramic viewpoint
+                state.cameraMode = 'fly';
+                tmpCamera.copy(this.camera);
+                tmpCamera.position.copy(defaultLockAnchor.position);
+                tmpCamera.look(tmpCamera.position, position);
+                controllers.fly.goto(tmpCamera);
+                startTransition(0.6);
+                return;
+            }
             // switch to orbit camera on pick
             state.cameraMode = 'orbit';
 
@@ -501,6 +572,15 @@ class CameraManager {
 
         // tap-to-navigate: start auto-driving the active mode toward a picked position
         events.on('navigateTo', (position: Vec3, normal: Vec3, speedMul = 1) => {
+            if (viewpointLocked) {
+                // In Balcony / Panorama lock, tapping a spot rotates to look at it without walking out of bounds
+                tmpCamera.copy(this.camera);
+                tmpCamera.position.copy(defaultLockAnchor.position);
+                tmpCamera.look(tmpCamera.position, position);
+                controllers.fly.goto(tmpCamera);
+                startTransition(0.6);
+                return;
+            }
             const source = sourcesByMode[state.cameraMode];
             if (source) {
                 source.navigateTo(position, speedMul);
